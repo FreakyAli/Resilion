@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http;
 using System.Threading.RateLimiting;
 using BenchmarkDotNet.Attributes;
+using BenchmarkDotNet.Configs;
 using Microsoft.Extensions.DependencyInjection;
 using Resilion.RateLimiting;
 
@@ -17,8 +18,14 @@ namespace Resilion.Benchmarks;
 /// rate exceeds the bare client's by more than 2×, or (3) there is sustained Gen1/Gen2 activity
 /// attributable to the pipeline. Pipeline shapes match <see cref="HttpResilienceHandlerBenchmarks"/>
 /// exactly (five strategies on both arms, a 1000-permit limiter, retry present but not firing).
+/// <para>
+/// Sequential and concurrent rows are separate categories with their own baseline, so a
+/// concurrent row's ratio is against the bare client at the same concurrency.
+/// </para>
 /// </remarks>
 [MemoryDiagnoser]
+[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
+[CategoriesColumn]
 public class HttpLatencyBenchmarks
 {
     private const string Endpoint = "https://benchmark.invalid/data";
@@ -107,22 +114,28 @@ public class HttpLatencyBenchmarks
     // ── Sequential: one call at a time ───────────────────────────
 
     [Benchmark(Baseline = true)]
+    [BenchmarkCategory("Sequential")]
     public Task<int> Bare_Sequential() => SendAsync(_bare);
 
     [Benchmark]
+    [BenchmarkCategory("Sequential")]
     public Task<int> Resilion_Sequential() => SendAsync(_resilion);
 
     [Benchmark]
+    [BenchmarkCategory("Sequential")]
     public Task<int> Polly_Sequential() => SendAsync(_polly);
 
     // ── 64 in flight: allocation pressure as a server actually sees it ──
 
-    [Benchmark(OperationsPerInvoke = InFlight)]
+    [Benchmark(Baseline = true, OperationsPerInvoke = InFlight)]
+    [BenchmarkCategory("Concurrent64")]
     public Task Bare_Concurrent64() => Concurrent(_bare);
 
     [Benchmark(OperationsPerInvoke = InFlight)]
+    [BenchmarkCategory("Concurrent64")]
     public Task Resilion_Concurrent64() => Concurrent(_resilion);
 
     [Benchmark(OperationsPerInvoke = InFlight)]
+    [BenchmarkCategory("Concurrent64")]
     public Task Polly_Concurrent64() => Concurrent(_polly);
 }

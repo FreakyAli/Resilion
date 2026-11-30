@@ -494,7 +494,7 @@ Measured on an Apple M4 Pro against Polly.Core 8.5.2, same pipeline shapes both 
 These are zero-latency numbers: every call completes synchronously, which is where per-strategy
 allocation shows most. Under ~1 ms of simulated backend latency the picture reverses — through the
 standard HTTP handlers, Resilion allocates 3.94 KB per in-flight call to Polly's 5.37 KB and is
-faster (21.9 vs 23.3 μs/op at 64 in flight). See
+faster (21.3 vs 23.3 μs/op at 64 in flight). See
 [benchmarks/results](benchmarks/results/README.md#under-realistic-latency-and-concurrently-future-plans-4).
 
 The composite figure includes the cost of race-free timeout cancellation classification: 32 B per
@@ -503,7 +503,8 @@ can be cancelled. A timeout nested inside another timeout always sees a cancella
 canonical total-plus-per-attempt shape above pays 144 B more than a version that misclassifies user
 cancellation as a timeout under a race. See [docs/tradeoffs.md](docs/tradeoffs.md).
 
-Resilion is consistently faster wall-clock. Its remaining happy-path allocation is a fixed per-call
+Resilion is faster wall-clock on the retry and composite shapes; on an empty pipeline Polly is
+faster (59 ns to Resilion's 79 ns). Resilion's remaining happy-path allocation is a fixed per-call
 cost — the wrapper around your delegate, plus what individual strategies need (a timeout's
 cancellation source and timer) — not a cost per strategy: the chain itself is pre-composed and
 allocates nothing per strategy ([docs/architecture.md](docs/architecture.md#per-call-pipeline-overhead-the-pre-composed-chain)).

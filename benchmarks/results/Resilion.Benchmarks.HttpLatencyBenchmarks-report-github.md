@@ -10,11 +10,12 @@ Job=MediumRun  IterationCount=15  LaunchCount=2
 WarmupCount=10  
 
 ```
-| Method                | Mean        | Error     | StdDev    | Ratio | RatioSD | Gen0   | Gen1   | Allocated | Alloc Ratio |
-|---------------------- |------------:|----------:|----------:|------:|--------:|-------:|-------:|----------:|------------:|
-| Bare_Sequential       | 1,197.91 μs |  7.190 μs | 10.079 μs |  1.00 |    0.01 |      - |      - |   1.34 KB |        1.00 |
-| Resilion_Sequential   | 1,247.57 μs | 14.455 μs | 20.265 μs |  1.04 |    0.02 |      - |      - |   3.98 KB |        2.96 |
-| Polly_Sequential      | 1,251.85 μs | 12.307 μs | 17.252 μs |  1.05 |    0.02 |      - |      - |   4.81 KB |        3.58 |
-| Bare_Concurrent64     |    20.29 μs |  0.180 μs |  0.269 μs |  0.02 |    0.00 | 0.1526 |      - |   1.31 KB |        0.97 |
-| Resilion_Concurrent64 |    21.88 μs |  0.438 μs |  0.656 μs |  0.02 |    0.00 | 0.4578 | 0.0916 |   3.94 KB |        2.93 |
-| Polly_Concurrent64    |    23.34 μs |  0.966 μs |  1.446 μs |  0.02 |    0.00 | 0.6409 | 0.2136 |   5.37 KB |        3.99 |
+| Method                | Categories   | Mean        | Error    | StdDev   | Ratio | RatioSD | Gen0   | Gen1   | Allocated | Alloc Ratio |
+|---------------------- |------------- |------------:|---------:|---------:|------:|--------:|-------:|-------:|----------:|------------:|
+| Bare_Concurrent64     | Concurrent64 |    19.54 μs | 0.107 μs | 0.160 μs |  1.00 |    0.01 | 0.1526 |      - |   1.31 KB |        1.00 |
+| Resilion_Concurrent64 | Concurrent64 |    21.29 μs | 0.332 μs | 0.497 μs |  1.09 |    0.03 | 0.4578 | 0.1221 |   3.94 KB |        3.02 |
+| Polly_Concurrent64    | Concurrent64 |    23.33 μs | 1.427 μs | 2.136 μs |  1.19 |    0.11 | 0.6409 | 0.2136 |   5.37 KB |        4.11 |
+|                       |              |             |          |          |       |         |        |        |           |             |
+| Bare_Sequential       | Sequential   | 1,189.02 μs | 4.982 μs | 7.457 μs |  1.00 |    0.01 |      - |      - |   1.34 KB |        1.00 |
+| Resilion_Sequential   | Sequential   | 1,203.54 μs | 6.661 μs | 9.970 μs |  1.01 |    0.01 |      - |      - |   3.98 KB |        2.96 |
+| Polly_Sequential      | Sequential   | 1,205.95 μs | 6.543 μs | 8.956 μs |  1.01 |    0.01 |      - |      - |   4.81 KB |        3.58 |

@@ -111,4 +111,4 @@ Each fallback is exactly the old behaviour, so the cost of an unusual shape is t
 never a wrong callback. The per-call terminal closure that wraps your delegate (and its state) is
 still allocated once per call in every case; removing it would mean changing the execute API.
 
-**Measured:** standard HTTP handler 2,240 B to 1,832 B per call (2,952 B to 2,376 B and 7% faster with a retry); typed retry 192 B to 96 B; 64 calls in flight 4.34 KB to 3.94 KB, with 25% fewer Gen1 collections. The one regression, an untyped four-strategy pipeline ~4% slower while allocating 26% less, is explained in [benchmarks/results](../benchmarks/results/README.md#pre-composed-chain-future-plans-4).
+**Measured:** standard HTTP handler 2,240 B to 1,832 B per call (2,952 B to 2,376 B and 7% faster with a retry); typed retry 192 B to 96 B; 64 calls in flight 4.34 KB to 3.94 KB, with 12% fewer Gen0 collections. The one regression, an untyped four-strategy pipeline ~4% slower while allocating 26% less, is explained in [benchmarks/results](../benchmarks/results/README.md#pre-composed-chain-future-plans-4).

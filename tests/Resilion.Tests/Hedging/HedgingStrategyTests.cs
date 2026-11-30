@@ -196,6 +196,40 @@ public class HedgingStrategyTests
         Assert.Contains(2, hedgingEvents);
     }
 
+    [Fact]
+    public async Task EachAttempt_SeesTheContextAsItWasWhenThatAttemptLaunched()
+    {
+        // The attempt context is copied when the attempt is launched, not whenever the thread pool
+        // gets round to starting it — so OnHedging preparing attempt 1 cannot leak into attempt 0.
+        var key = new ResiliencePropertyKey<int>("attempt");
+        var seen = new System.Collections.Concurrent.ConcurrentBag<int>();
+        var pipeline = Pipeline.Create<string>(b => b.AddHedging(
+            new HedgingStrategyOptions<string>
+            {
+                MaxHedgedAttempts = 3,
+                HedgingDelay = TimeSpan.Zero,
+                ShouldHandle = o => o.TryGetResult(out var r) && r == "fail",
+                OnHedging = e => { e.Context.Properties.Set(key, e.AttemptNumber); return default; },
+            }));
+
+        for (var run = 0; run < 50; run++)
+        {
+            seen.Clear();
+            var context = ResilienceContextPool.Shared.Rent();
+            await pipeline.ExecuteOutcomeAsync(
+                (_, ctx) =>
+                {
+                    seen.Add(ctx.Properties.TryGetValue(key, out var n) ? n : 0);
+                    return new ValueTask<Outcome<string>>(Outcome<string>.FromResult("fail"));
+                },
+                0,
+                context);
+            ResilienceContextPool.Shared.Return(context);
+
+            Assert.Equal([0, 1, 2], seen.Order());
+        }
+    }
+
     // ──────────────────────────────────────────────────────────────────
     // Sync execution — sequential fallback
     // ──────────────────────────────────────────────────────────────────

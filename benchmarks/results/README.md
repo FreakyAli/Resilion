@@ -30,8 +30,8 @@ Full per-class output (including method docs) is in the sibling `.md` files in t
 
 Re-measured 2026-11-30 with `--job medium` after future-plans #4 (see
 [Pre-composed chain](#pre-composed-chain-future-plans-4) below). Resilion's happy-path allocation is
-non-zero (Polly.Core's is zero here) but its wall-clock time is consistently lower across every
-shape tested. What it allocates is per call, not per strategy: the wrapper around your delegate,
+non-zero (Polly.Core's is zero here). Its wall-clock time is lower on the retry and composite
+shapes, and higher on the empty pipeline (79 ns against 59 ns). What it allocates is per call, not per strategy: the wrapper around your delegate,
 and what individual strategies need — most of the composite's 832 B is its two timeouts'
 cancellation machinery (see [Timeout allocation](#timeout-allocation-future-plans-5)).
 
@@ -180,21 +180,25 @@ The handler comparison above answers from memory, so every call completes synchr
 calls do not. `HttpLatencyBenchmarks` gives each call ~1 ms of simulated backend latency and runs
 it one at a time and 64 in flight, against the same pipeline shapes (`--job medium`, net8.0):
 
-| Benchmark | Mean | Gen0 / 1k ops | Gen1 / 1k ops | Allocated |
-|-----------|-----:|--------------:|--------------:|----------:|
-| Bare client, sequential | 1,198 μs | – | – | 1.34 KB |
-| Resilion standard handler, sequential | 1,248 μs | – | – | 3.98 KB |
-| Polly standard handler, sequential | 1,252 μs | – | – | 4.81 KB |
-| Bare client, 64 in flight | 20.3 μs/op | 0.15 | – | 1.31 KB |
-| Resilion standard handler, 64 in flight | 21.9 μs/op | 0.46 | 0.09 | 3.94 KB |
-| Polly standard handler, 64 in flight | 23.3 μs/op | 0.64 | 0.21 | 5.37 KB |
+| Benchmark | Mean | vs bare client | Gen0 / 1k ops | Gen1 / 1k ops | Allocated |
+|-----------|-----:|---------------:|--------------:|--------------:|----------:|
+| Bare client, sequential | 1,189 μs | 1.00 | – | – | 1.34 KB |
+| Resilion standard handler, sequential | 1,204 μs | 1.01 | – | – | 3.98 KB |
+| Polly standard handler, sequential | 1,206 μs | 1.01 | – | – | 4.81 KB |
+| Bare client, 64 in flight | 19.5 μs/op | 1.00 | 0.15 | – | 1.31 KB |
+| Resilion standard handler, 64 in flight | 21.3 μs/op | 1.09 | 0.46 | 0.12 | 3.94 KB |
+| Polly standard handler, 64 in flight | 23.3 μs/op | 1.19 | 0.64 | 0.21 | 5.37 KB |
 
-(After #4. The first run, before it: Resilion 4.34 KB, Gen0 0.52, Gen1 0.12 at 64 in flight.)
+Each workload has its own baseline: a 64-in-flight row's ratio is against the bare client at 64 in
+flight, not against the sequential one.
+
+(After #4. Before it, Resilion allocated 4.34 KB with Gen0 0.52 at 64 in flight. Gen1 has read
+between 0.09 and 0.12 across runs on both sides of #4, so it is not a measured difference.)
 
 The zero-latency picture inverts. Once calls genuinely suspend, async state machines are boxed on
 both sides, and Polly allocates *more* than Resilion — 5.37 KB against 3.94 KB per call in
-flight, with more Gen0 and Gen1 collections. Resilion's per-strategy closures are real, but they
-are not what dominates a suspended call. With 64 calls in flight both libraries show Gen1
+flight, with more Gen0 and Gen1 collections. Resilion's per-strategy closures (gone since #4) were
+never what dominated a suspended call. With 64 calls in flight both libraries show Gen1
 promotions the bare client does not: per-request state that is alive across a collection, which
 any in-flight async work has.
 
@@ -212,7 +216,7 @@ machine, same filters, `--job medium`, back to back:
 | Typed retry, sync, two retries | 93 ns / 216 B | **82 ns / 120 B** |
 | Untyped retry (pipeline overhead), async | 129 ns / 192 B | 126 ns / **120 B** |
 | Untyped composite (Timeout+Retry+CB+Timeout) | **477 ns** / 1,120 B | 498 ns / **832 B** |
-| HTTP, 64 in flight | 4.34 KB, Gen0 0.52, Gen1 0.12 | **3.94 KB, Gen0 0.46, Gen1 0.09** |
+| HTTP, 64 in flight | 4.34 KB, Gen0 0.52 | **3.94 KB, Gen0 0.46** |
 
 Every shape allocates less; typed pipelines — the HTTP handlers among them — are also faster. **One
 regression, kept and stated:** the untyped composite is ~4% (21 ns) slower, with non-overlapping

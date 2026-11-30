@@ -127,8 +127,9 @@ N of them for N strategies.
 
 The chain is pre-composed instead (future-plans #4). Each component builds its "next" delegate
 once and caches it; the delegate captures only the next component, and reads the user's callback
-from an internal slot on the `ResilienceContext`. A pipeline with any number of built-in
-strategies allocates the same per call as one with a single strategy.
+from an internal slot on the `ResilienceContext`. The chain itself then adds nothing per strategy:
+what a call allocates is what the individual strategies need — a timeout's cancellation source
+and timer, say — and adding a retry or a circuit breaker adds no bytes at all.
 
 That is only safe because of who may touch the slot:
 

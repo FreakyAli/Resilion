@@ -149,6 +149,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the pipelines are registered with the new `IServiceProvider` overload and receive the registry's
   own root provider
 
+- **A hedged attempt copied its context when it started, not when it was launched.** Async attempts
+  run on the thread pool, and each copied the parent context from there. An `OnHedging` handler
+  preparing the next attempt could therefore leak into the previous one. An attempt that started
+  only after hedging had returned — its cleanup wait is bounded — read a parent context already
+  back in the pool, possibly in use by another execution. The copy is now taken at launch, on the
+  strategy's own thread.
+
 ### Documentation
 
 - README's fallback factory samples did not compile: a bare lambda does not convert to the
