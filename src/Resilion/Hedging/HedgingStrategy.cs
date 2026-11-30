@@ -8,6 +8,23 @@ namespace Resilion;
 /// </summary>
 internal sealed class HedgingStrategy<TResult> : Strategy<TResult>
 {
+    /// <summary>
+    /// Sequential hedging — one attempt at a time, the next only after the previous finished —
+    /// never overlaps: a single attempt, or an infinite delay with no generator. Parallel and
+    /// latency modes, and any generator (which can choose a finite delay per attempt), may.
+    /// </summary>
+    internal override bool MayInvokeCallbackConcurrently
+        => _options.MaxHedgedAttempts > 1
+            && (_options.HedgingDelayGenerator is not null
+                || _options.HedgingDelay != System.Threading.Timeout.InfiniteTimeSpan);
+
+    /// <summary>
+    /// Hedging invokes its callback with per-attempt contexts, which it prepares itself and on
+    /// which it copies <see cref="ResilienceContext.ChainTerminal"/> — so it is safe for the
+    /// pre-composed chain.
+    /// </summary>
+    internal override bool PassesContextThrough => true;
+
     private readonly HedgingStrategyOptions<TResult> _options;
     private readonly TimeProvider _timeProvider;
 
@@ -184,6 +201,7 @@ internal sealed class HedgingStrategy<TResult> : Strategy<TResult>
             attemptContext.OperationKey = context.OperationKey;
             attemptContext.PipelineName = context.PipelineName;
             attemptContext.ContinueOnCapturedContext = context.ContinueOnCapturedContext;
+            attemptContext.ChainTerminal = context.ChainTerminal;
             attemptContext.Properties.CopyFrom(context.Properties);
             try
             {
@@ -303,6 +321,7 @@ internal sealed class HedgingStrategy<TResult> : Strategy<TResult>
             attemptContext.OperationKey = context.OperationKey;
             attemptContext.PipelineName = context.PipelineName;
             attemptContext.ContinueOnCapturedContext = context.ContinueOnCapturedContext;
+            attemptContext.ChainTerminal = context.ChainTerminal;
             attemptContext.Properties.CopyFrom(context.Properties);
             try
             {

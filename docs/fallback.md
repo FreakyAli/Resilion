@@ -49,8 +49,10 @@ already typed as `Func<FallbackContext<T>, T>` or `Func<FallbackContext<T>, Valu
 converts implicitly, as it always has.
 
 On the synchronous path an async factory runs on the calling thread with the
-`SynchronizationContext` cleared, so one that completes synchronously never leaves that thread —
-see the README's "Sync and Async" section.
+`SynchronizationContext` cleared, so one that completes synchronously never leaves that thread.
+The exception is a non-default `TaskScheduler`, where clearing the context cannot prevent the
+deadlock: there the factory is dispatched with `Task.Run` and runs on the thread pool, even if it
+completes synchronously — see the README's "Sync and Async" section.
 
 The factory receives `FallbackContext<T>` which includes:
 - `Outcome` — the failed outcome (exception or bad result)

@@ -166,8 +166,23 @@ finally
 
 `ExecuteOutcome` is the synchronous form, with the same signature minus the `ValueTask`: it runs
 the pipeline's sync path (every strategy's real `Execute`), and returns the outcome instead of
-throwing. As with the async form, the context is yours — rent it, pass it, return it. An exception
-thrown by your callback itself, rather than produced as an outcome by a strategy, still propagates.
+throwing. As with the async form, the context is yours — rent it, pass it, return it.
+
+Only outcomes are captured, not every exception. Two kinds still propagate, so handle them:
+
+- An exception thrown by **your callback** itself, rather than returned as a failed outcome.
+- An exception thrown **by a strategy** rather than produced as an outcome — for example
+  `InvalidOperationException` from synchronous hedging in parallel or latency mode, or
+  `OperationCanceledException` when a strategy observes cancellation of the context's token.
+
+## Overlapping attempts
+
+`pipeline.MayRunAttemptsConcurrently` says whether executing the pipeline may invoke your callback
+again while an earlier invocation is still running. Among built-in strategies only hedging does,
+and only in parallel or latency mode or with a `HedgingDelayGenerator`. A custom strategy cannot be
+inspected, so it counts as `true`; pipelines composed with `AddPipeline` are included. `false`
+means an attempt's result can be cleaned up as soon as the next attempt starts — which is what
+`Resilion.Http` uses it for.
 
 ## Disposal
 

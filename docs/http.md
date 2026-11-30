@@ -178,8 +178,6 @@ are those of `AddResilienceHandler` itself:
   `AddResilienceHandler("std", b => b.AddStandardResilienceStrategies(), HttpRequestReplay.CloneRequest)`.
 - **`AddStandardHedgingStrategies` requires `CloneRequest`**, as the hedging handler always clones;
   under `ReuseRequest` it throws.
-- **Discarded responses are disposed when the call completes**, not as soon as the next attempt
-  starts — see [Response disposal](#response-disposal).
 - **`o.TimeProvider` applies to the standard strategies only.** Set `b.TimeProvider` to change the
   clock for the whole pipeline. (A `TimeProvider` registered in DI seeds both.)
 - **Telemetry is named `<client>/<key>`**, not `<client>/standard`.
@@ -215,12 +213,13 @@ concurrent attempts cannot share one `HttpRequestMessage`.
 Responses from attempts that lose — a retried 500, a hedged straggler — are disposed for you. An
 undisposed response holds its connection, so without this a retry-heavy client exhausts the pool.
 
-*When* depends on the handler. The standard handler knows its attempts never overlap, so it
-disposes a discarded response as soon as the next attempt starts. An `AddResilienceHandler`
-pipeline — including one built from `AddStandardResilienceStrategies` — cannot know you have not
-added hedging, so it disposes them when the call completes. Nothing leaks either way, but in the
-second case a discarded response holds its connection through the backoff. Tracked as
-[#73](future-plans.md).
+*When* depends on the pipeline, and is decided by asking it
+(`Pipeline.MayRunAttemptsConcurrently`). If its attempts can never overlap — retry, the standard
+pipeline, sequential hedging, anything built only from built-in strategies other than parallel or
+latency hedging — a discarded response is disposed as soon as the next attempt starts, so it does
+not hold its connection through the backoff. If they can — parallel or latency hedging, or a
+custom strategy the library cannot inspect — disposal waits until the call completes, since
+another attempt may still be reading. Nothing leaks either way.
 
 The response you receive is yours; dispose it as usual.
 

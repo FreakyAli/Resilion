@@ -27,3 +27,5 @@ static Resilion.FallbackAction<TResult>.From(System.Func<Resilion.FallbackContex
 static Resilion.FallbackAction<TResult>.FromAsync(System.Func<Resilion.FallbackContext<TResult>, System.Threading.Tasks.ValueTask<TResult>>! factory) -> Resilion.FallbackAction<TResult>
 Resilion.ResilienceEventHandlerExtensions
 static Resilion.ResilienceEventHandlerExtensions.InvokeSync<TArgs>(this Resilion.ResilienceEventHandler<TArgs>! handler, TArgs args) -> void
+Resilion.Pipeline.MayRunAttemptsConcurrently.get -> bool
+Resilion.Pipeline<TResult>.MayRunAttemptsConcurrently.get -> bool

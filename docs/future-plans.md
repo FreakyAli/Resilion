@@ -35,13 +35,8 @@ entry without a row here — is a bug in this file; see CONTRIBUTING.md § Futur
 
 | # | Item | Priority | Type | Target | Effort | Status |
 |---|------|----------|------|--------|--------|--------|
-| 4 | Per-call delegate allocation in pipeline chain | P1 | Improvement | post-1.0 | High | Open |
-| 54 | Evaluate multi-targeting net9.0 for System.Threading.Lock | P1 | Improvement | post-1.0 | Medium | Open |
-| 45 | Telemetry enrichment (MeteringEnricher, listeners) | P2 | Feature | unscheduled | High | Open |
-| 11 | Hedging: O(N²) WhenAny continuation registration (needs #54) | P2 | Improvement | unscheduled | Medium | Open |
+| 45 | Telemetry enrichment (MeteringEnricher, listeners) | P2 | Feature | unscheduled | Medium | Open |
 | 5 | CancellationTokenSource pooling for Timeout | P2 | Improvement | unscheduled | Medium | Open |
-| 73 | AddResilienceHandler disposes discarded responses late | P3 | Improvement | unscheduled | Low | Open |
-| 48 | Benchmark CI on PRs | P3 | Infrastructure | unscheduled | Low | Open |
 | 47 | CI code coverage collection | P3 | Infrastructure | unscheduled | Medium | **Blocked** |
 
 ---
@@ -54,121 +49,6 @@ already claims untrue, or produces a silently wrong answer.
 
 ## P1 — Next (post-1.0)
 
-### 54. Evaluate Multi-Targeting net9.0 for `System.Threading.Lock`
-
-**Status:** Open
-**Type:** Improvement
-**Target:** post-1.0
-**Verified:** 2026-11-30 — `grep -n 'TargetFramework' src/Directory.Build.props` → `net8.0` (singular);
-`grep -rn 'System.Threading.Lock\|NET9_0_OR_GREATER' src/ --include='*.cs'` → 0 hits.
-
-**Why**
-
-.NET 9 introduced `System.Threading.Lock`, a purpose-built synchronization primitive faster than
-`lock(object)` under contention. `CircuitBreakerStateMachine.cs:23` and `SlidingWindow.cs:20` both hold
-a lock on every call while in the Closed state — the most common state in healthy systems.
-
-**Plan the experiment, not the change.**
-
-The existing `CircuitBreakerLoadBenchmarks` **cannot answer this question** — it is single-threaded,
-and `System.Threading.Lock`'s advantage is a contention-path property. Two new benchmarks are required:
-
-1. `LockPrimitiveBenchmarks` — an isolated micro-benchmark that does not reference the library. Two
-   standalone copies of `SlidingWindow`'s hot path (record a sample + compute the ratio, inside the
-   lock), one per lock type behind `#if NET9_0_OR_GREATER`, with `[Params(1, 4, 16, 64)] int Threads`
-   driving concurrent callers against one instance. The benchmarks project already multi-targets
-   `net8.0;net10.0`, so this compiles as-is.
-2. `CircuitBreakerLoadBenchmarks.Closed_MixedTraffic_Concurrent` with
-   `[Params(1, 4, 16, 64)] int Concurrency`. **Needed regardless of this item** — the suite currently
-   has no contention coverage for the library's only lock-per-call path.
-
-**Decision rule — agree it before benchmarking, so the outcome isn't negotiated after the numbers
-land.** Proceed only if all three hold:
-
-- **(a)** At `Threads >= 16`, `System.Threading.Lock` is **>= 5% faster in mean wall-clock** in the
-  micro-benchmark, with non-overlapping confidence intervals.
-- **(b)** The same **>= 5%** shows up end-to-end at `Concurrency >= 16`. A micro-benchmark win that
-  doesn't survive the full pipeline is not a user-visible win.
-- **(c)** At 1 and 4 threads, the new lock is **not more than 2% slower**. The uncontended case is the
-  common one; a regression there is a **veto**.
-
-**If it passes**, the code change is trivial but the cost is not: `<TargetFrameworks>net8.0;net9.0</TargetFrameworks>`
-affects every src project; `test.yml`'s matrix varies the *SDK*, not the TFM, so it needs a TFM
-dimension or the net9.0 assemblies are built but never tested; `ci.yml`'s `aot-verify` hardcodes a
-`net8.0` publish path; and `release-nuget.yml` must pack both TFMs. **Keep the change purely
-internal** so `PublicAPI.*.txt` stays TFM-invariant.
-
-**Expected outcome: it fails its own gate.** The documented win is concentrated in the uncontended
-fast path and in avoiding `Monitor`'s thread-static lookups; clearing 5% at the full-pipeline level,
-where an execution is already hundreds of nanoseconds, is a high bar. **If it fails, commit the
-numbers to `benchmarks/results/` and rewrite this entry as "Evaluated and rejected", with a link** —
-so it stops reading as pending work.
-
-**Effort:** Medium, almost entirely benchmarking time.
-
----
-
-### 4. Per-Call Delegate Allocation in Pipeline Chain
-
-**Status:** Open
-**Type:** Improvement
-**Target:** post-1.0
-**Verified:** 2026-10-23 — `benchmarks/results/Resilion.Benchmarks.HttpResilienceHandlerBenchmarks-report-github.md`,
-full run, not ShortRun. Code location re-checked 2026-11-30 —
-`grep -n '_next.ExecuteAsync\|class DelegatingComponent' src/Resilion/PipelineBuilder.cs` → `:325`, `:341`.
-
-**Why**
-
-`DelegatingComponent.ExecuteAsync` (`PipelineBuilder.cs:341`; formerly `StrategyComponent`) creates
-the closure `ctx => _next.ExecuteAsync(callback, ctx)` per execution, and its sync twin at `:350`
-does the same, so an N-strategy pipeline allocates N closures per call.
-
-**This is now the largest measured gap against Polly**, which is why it has moved from "accepted
-tradeoff, revisit if profiling shows it matters" to a priority. `Resilion.Http` was the workload
-the earlier write-up predicted would surface it:
-
-| | Total alloc | Over a bare client | Gen0 per 10k ops |
-|---|---:|---:|---:|
-| Bare `HttpClient` | 960 B | — | 1.14 |
-| Polly standard handler | 1,224 B | **264 B** | 1.45 |
-| Resilion standard handler | 2,624 B | **1,664 B** | 3.13 |
-
-The headline "2.1× Polly" understates it. The marginal cost of the resilience layer — what the
-library actually adds — is **6.3×** Polly's. A faint Gen1 collection appears on Resilion's retry
-arm and none on Polly's.
-
-**The previous decision rule was broken. Do not use it.**
-
-It said: act if "Gen0 collections exceed 1 per 10,000 operations". Measured against a baseline,
-that threshold fires on a **bare `HttpClient` with no resilience library at all** (1.14), and on
-Polly (1.45). A criterion that condemns the control group measures nothing, and running the
-benchmark under it would have produced a guaranteed "yes, redesign" carrying no information.
-
-**Corrected decision rule — relative to a control, not absolute.** Pursue the pre-composed
-delegate chain only if, at ~1 ms simulated per-call latency:
-
-1. **Throughput:** Resilion's handler is **>= 3% slower** than Polly's on the same pipeline shape.
-   Today Resilion is *faster* at zero latency, so this asks whether allocation reverses that once
-   real work exists.
-2. **GC pressure:** Resilion's Gen0 rate exceeds the **bare-client baseline** by more than **2×**.
-   Today it is 2.7× (3.13 vs 1.14), so this would currently trigger — and meaningfully, because
-   the baseline is subtracted out.
-3. **Promotion:** any sustained Gen1 or Gen2 activity attributable to the pipeline. Per-call
-   closures should die in Gen0; promotion means something is surviving and is worth understanding
-   whatever the throughput numbers say.
-
-**Open question before writing the benchmark: should it be concurrent?** Every benchmark in this
-repo is single-threaded, and allocation pressure is a concurrent phenomenon — one thread allocating
-1.6 KB/ms is nothing, two hundred in-flight requests doing the same is ~320 MB/s. Single-threaded
-measurement may be the reason this item looked harmless for as long as it did.
-
-**Note on scope.** The fix "requires complex generic type threading and may not be feasible without
-sacrificing API simplicity" — in a library whose pitch is simplicity, that remains close to
-disqualifying. The realistic outcome may be to accept the cost with the numbers documented, rather
-than to redesign. Deciding that honestly still needs the benchmark above.
-
----
-
 ## P2 — Backlog
 
 ### 45. Telemetry Enrichment
@@ -178,8 +58,10 @@ than to redesign. Deciding that honestly still needs the benchmark above.
 **Target:** unscheduled
 **Depends on:** #56 (span coverage must be complete first)
 **Verified:** 2026-11-30 — `grep -n 'static readonly' src/Resilion/Telemetry/ResilionTelemetry.cs`
-→ `Meter`, `ActivitySource` and all seven counters (including `ChaosInjections`, added with #40) are
-static; no per-pipeline hook exists.
+→ `Meter`, `ActivitySource` and all seven counters are static; no per-pipeline hook exists.
+`grep -rn 'ResilionTelemetry\.[A-Za-z]*\.Add(' src --include='*.cs'` → **12 emit sites in 7 files**
+(retry 1, circuit breaker 2, timeout 2, fallback 2, hedging 2, rate limiter 2, chaos 1) — fewer
+than this entry once implied, since #27 merged the four retry loops into one.
 
 **Why**
 
@@ -220,43 +102,9 @@ logging integration that did not exist.
 **Hard prerequisite:** ship #56 first. Enrichment layered on top of partial span coverage gives users
 enrichment that silently doesn't apply on typed pipelines — worse than no enrichment.
 
-**Effort:** High. This is the most invasive item in the backlog: every emit site in every strategy.
-
----
-
-### 11. Hedging: O(N²) `Task.WhenAny` Continuation Registration
-
-**Status:** Open
-**Type:** Improvement
-**Target:** unscheduled
-**Depends on:** #54 (the clean fix is net9.0+ only)
-**Verified:** 2026-11-30 — `grep -n 'Task.WhenAny\|Task.WhenEach' src/Resilion/Hedging/HedgingStrategy.cs`
-→ `WhenAny` at `:65`, `:66`, `:137`, `:363`; no `WhenEach`.
-
-**Why**
-
-This entry was previously titled "memory leak". **That overstates it.** `WaitForBestOutcome`
-(starting `:352`) calls `Task.WhenAny(remaining)` once per iteration, so it registers O(N²) continuations
-where N = `MaxHedgedAttempts`, and continuations from earlier iterations attached to still-pending
-tasks are never deregistered. But N is a small user-chosen constant (typically 2–3), the cleanup in
-`finally` awaits all tasks, and it only "leaks" if an attempt never completes — in which case the
-attempt's own `Task` is already leaked and the continuation is the least of the problem.
-
-**Fix**
-
-`Task.WhenEach` is the clean answer, and it is **net9.0+ only** — hence the dependency on #54's
-multi-targeting decision.
-
-**Do not hand-roll a net8-compatible equivalent.** A `ContinueWith` + `SemaphoreSlim` +
-`ConcurrentQueue` implementation trades a bounded O(N²) continuation registration for *more*
-allocations at the N this code actually runs at. Net negative. That analysis is recorded here so the
-next reader doesn't redo it.
-
-**Do not "simplify" the other `WhenAny` sites.** `:65-66` is the hedging-delay race and is correct as
-written — the comment at `:70-73` explains why it deliberately awaits the stored task rather than
-calling `WhenAny` twice. `:137` is the cleanup timeout.
-
-**Effort:** Medium, and gated.
+**Effort:** Medium. Twelve emit sites in seven files, one new emitter, options plumbing through the
+builder and context, and the zero-cost benchmark. The context already carries per-execution
+library state the same way (`ChainTerminal`, #4), so the plumbing has a precedent.
 
 ---
 
@@ -268,6 +116,19 @@ calling `WhenAny` twice. `:137` is the cleanup timeout.
 **Verified:** 2026-11-30 — `grep -n 'CreateLinkedTokenSource\|CreateTimer' src/Resilion/Timeout/TimeoutStrategy.cs`
 → CTS at `:35` (async) and `:136` (sync), timer at `:55` and `:156`; one of each per execution, on
 both paths.
+
+**Measured 2026-11-30 — the first half of the gate passes; the second needs a prototype.**
+`TimeoutAllocationBenchmarks` (`--job medium`): a timeout-only pipeline allocates 392 B/op on the
+happy path against 96 B empty; the CTS + `ITimer` pair alone is 168 B — **43%** of the pipeline's
+bytes, over the 25% bar. Whether pooling can remove >= 20% (78 B) with no wall-clock cost is the
+second half, and it needs a working prototype — see the hazard below before writing one.
+
+**The hazard a prototype must solve.** A pooled `ITimer` is re-armed with `Change`, but `ITimer`
+gives no way to wait for a callback already in flight. A late callback from one execution can
+therefore fire after the pair is back in the pool and re-armed for the next — cancelling the next
+caller's token, a spurious `TimeoutRejectedException`. The callback's state is fixed at timer
+creation, so it cannot carry a generation, and an armed/fired flag alone has an ABA problem.
+`CancelAfter` would sidestep it but breaks `FakeTimeProvider`, which is a hard no.
 
 **Why**
 
@@ -302,74 +163,6 @@ cancellation.
 ---
 
 ## P3 — Low priority / blocked
-
-### 73. `AddResilienceHandler` Disposes Discarded Responses Late
-
-**Status:** Open
-**Type:** Improvement
-**Target:** unscheduled
-**Verified:** 2026-11-30 — `grep -n 'sequentialAttempts' src/Resilion.Http/ResilionHttpClientBuilderExtensions.cs`
-→ the standard handler passes `true`; `AddResilienceHandler` passes `false`.
-
-**Why**
-
-Found while doing #69. The standard handler knows its attempts never overlap, so `HttpAttemptTracker`
-disposes a discarded response as soon as the next attempt starts. `AddResilienceHandler` cannot know
-that — the caller may have added hedging — so it defers disposal to the end of the call. Nothing
-leaks, but each discarded response holds its connection through the backoff. Since #69 this also
-applies to pipelines built from `AddStandardResilienceStrategies`, which are sequential in fact.
-
-**Options**
-
-1. An `AddResilienceHandler` parameter declaring the attempts sequential. Simple, but trusts the
-   caller, and a wrong `true` with hedging disposes a response another attempt is still using.
-2. Let `Resilion.Http` ask the built pipeline whether it contains a strategy that overlaps attempts.
-   Correct by construction; needs either an `InternalsVisibleTo` from `Resilion` to `Resilion.Http`
-   or a small public query on `Pipeline`.
-
-(2) is the safe one. Low priority: the cost is connection hold time during backoff, not a leak.
-
-**Effort:** Low.
-
----
-
-### 48. Benchmark CI on PRs
-
-**Status:** Open
-**Type:** Infrastructure
-**Target:** unscheduled
-**Verified:** 2026-11-30 — `ls .github/workflows/` → `ci.yml`, `release-nuget.yml`, `test.yml`; no
-benchmark workflow.
-
-**Why**
-
-[benchmarks/results/README.md](../benchmarks/results/README.md) is only updated when someone manually
-runs the suite and commits the numbers. Nothing catches a PR that regresses performance between those
-runs.
-
-**Design — the constraint determines everything.** GitHub-hosted runners are far too noisy, and
-differ from whoever committed the current numbers, for a committed-baseline comparison to mean
-anything. **So compare PR-vs-merge-base within the same job on the same runner:** check out the
-merge-base, run the suite, check out the PR head, run the same suite, diff. Two benchmark runs per PR
-(~+10–20 min with `--job short`). A cross-machine comparison against committed numbers will produce
-false alarms until people stop reading the output.
-
-Compare with a `jq` step over the two `*-report-full.json` files — no extra tooling. Flag a benchmark
-when `Statistics.Mean` regressed **> 10%** **and** the PR mean falls outside the base run's
-`[Mean − 2·StandardError, Mean + 2·StandardError]`; or when `BytesAllocatedPerOperation` increased **at
-all** for a benchmark currently at 0 B, or **> 15%** otherwise.
-
-**Rollout:** `continue-on-error: true` plus a sticky PR comment. **Do not fail the build initially.** A
-benchmark job that fails spuriously gets ignored, then disabled, then deleted — worse than not having
-it. Start with `workflow_dispatch` plus nightly-against-master (cheap, catches drift, zero PR latency)
-and add the `pull_request` trigger only once the suite has proven stable.
-
-**Honest priority:** the lowest-value item in this file for a library at 1.0 with no users yet, and two
-benchmark runs per PR is a real recurring cost.
-
-**Effort:** Low.
-
----
 
 ### 47. CI Code Coverage Collection
 
@@ -472,7 +265,12 @@ Numbers that have left the active list. **Never reuse a number.**
 | 66 | Synchronous ExecuteOutcome | Implemented — `ExecuteOutcome` on `Pipeline` and `Pipeline<T>`, and with it synchronous `HttpClient.Send` in `Resilion.Http`. The standard hedging handler refuses `Send` outside sequential mode rather than degrading. See CHANGELOG `[Unreleased]`. |
 | 69 | No chaos injection on the standard HTTP handler | Done with option (3): `AddStandardResilienceStrategies` / `AddStandardHedgingStrategies` on `PipelineBuilder<HttpResponseMessage>`, and the standard handlers now call them, so there is one implementation. No `Resilion.Chaos` dependency. Residual difference (late disposal on `AddResilienceHandler`) filed as #73. See CHANGELOG `[Unreleased]`. |
 | 71 | `AddResiliencePipeline<TOptions>` emits IL2091 under Native AOT | Fixed in 1.0.0 (`e486310`) — `DynamicallyAccessedMembers` on both configurators and the four public overloads. Re-verified 2026-11-30: AOT publish of the samples emits no IL warnings. See CHANGELOG `[1.0.0]`. |
+| 4 | Per-call delegate allocation in pipeline chain | Fixed, chosen deliberately after the decision benchmark showed Resilion already allocating less than Polly under latency (2 of 3 triggers fired against the bare baseline). The chain is pre-composed: components cache their "next" delegate and read the terminal from an internal context slot, written only by entry points. Custom strategies, `AddPipeline` segments and same-context nested executions keep the closure path. Measured: HTTP handler 2,240 to 1,832 B/call, typed retry 192 to 96 B; one regression, an untyped four-strategy pipeline ~4% slower, recorded in benchmarks/results. See CHANGELOG `[Unreleased]` and [tradeoffs.md](tradeoffs.md). |
 | 9 | Synchronous delays bypass TimeProvider (untestable) | Fixed — one internal `SyncDelay.Wait`: the system clock keeps the allocation-free `WaitHandle` path, any other provider gets a timer created from it and a `ManualResetEventSlim`. Retry and chaos latency both use it. See CHANGELOG `[Unreleased]`. |
+| 54 | Evaluate multi-targeting net9.0 for System.Threading.Lock | **Evaluated and rejected.** Failed its pre-agreed gate on both counts: no contended win (+2% slower at 16 threads, a within-noise 2% faster at 64, against a required >= 5%), and 3% slower at 4 threads with non-overlapping intervals, a veto on its own. Its only win is uncontended (12% at 1 thread). Numbers: [benchmarks/results/README.md](../benchmarks/results/README.md#lock-primitive-future-plans-54--rejected). |
+| 11 | Hedging: O(N²) WhenAny continuation registration | **Closed with #54.** `Task.WhenEach` is net9.0-only, #54 rejected net9.0 multi-targeting, and the entry had already ruled out a hand-rolled net8 equivalent as more allocation at the N hedging runs at. N is a small user-chosen constant; the bounded cost stands. |
+| 48 | Benchmark CI on PRs | Done — `.github/workflows/benchmarks.yml`: base and head benchmarked back to back on one runner, flagged by the entry's thresholds, manual dispatch + nightly, job summary only, never fails the build. Comparison verified locally against real BenchmarkDotNet JSON; the `pull_request` trigger and sticky comment wait until it has run stably. |
+| 73 | AddResilienceHandler disposes discarded responses late | Fixed with option (2), as public API: `Pipeline.MayRunAttemptsConcurrently`, declared per built-in strategy and conservative for custom ones. `Resilion.Http` asks the built pipeline instead of assuming per handler kind. See CHANGELOG `[Unreleased]`. |
 | 64 | Synchronous handler invocation is internal | Done — `ResilienceEventHandlerExtensions` and `InvokeSync` made public, with a null check, and documented in [custom-strategies.md](custom-strategies.md#invoking-a-users-callback). See CHANGELOG `[Unreleased]`. |
 | 72 | FallbackAction rejects a bare lambda (CS1660) | Fixed with the entry's option (1): `FallbackAction<T>.From` and `FromAsync`, separate names so `async` lambdas are never ambiguous. Additive; option (2), making it a delegate, stays a 2.0 question. See CHANGELOG `[Unreleased]`. |
 

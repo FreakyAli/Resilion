@@ -117,9 +117,35 @@ See [benchmarks/results](../benchmarks/results/README.md) for measured numbers a
 | Rate Limiter (permitted) | 1 lease | Often a struct |
 | Hedging (primary wins) | 1 CTS + 1 Task | Delay timer |
 
-### Per-call pipeline overhead
+### Per-call pipeline overhead: the pre-composed chain
 
-Each `DelegatingComponent` in the chain creates a closure `ctx => _next.ExecuteAsync(callback, ctx)`. In a pipeline with N strategies this means N small closure allocations per call. This is inherent to the middleware pattern — documented in [future-plans.md](future-plans.md#4-per-call-delegate-allocation-in-pipeline-chain) as item #4.
+Each strategy is wrapped in a component (`StrategyComponent`, or `TypedStrategyComponent` for a
+`Strategy<TResult>`) that hands the strategy a "next" delegate leading to the rest of the chain.
+The obvious way to write that delegate — `ctx => _next.ExecuteAsync(callback, ctx)` — captures the
+user's callback, so it is a closure plus a delegate **per strategy per call**: about 96 bytes each,
+N of them for N strategies.
+
+The chain is pre-composed instead (future-plans #4). Each component builds its "next" delegate
+once and caches it; the delegate captures only the next component, and reads the user's callback
+from an internal slot on the `ResilienceContext`. A pipeline with any number of built-in
+strategies allocates the same per call as one with a single strategy.
+
+That is only safe because of who may touch the slot:
+
+- **Only a pipeline entry point writes it**, once per execution, and only if it is empty.
+  Components never write it, so a retry re-invoking "next" always reaches the same callback.
+- **Only strategies known to pass their context through use the cached delegate** — every
+  built-in one. Hedging calls "next" with per-attempt contexts, and copies the slot onto them. A
+  custom strategy may call "next" with any context, so it gets a per-call closure as before, and
+  the rest of the chain after it runs closure-based too.
+- **A pipeline composed with `AddPipeline` runs closure-based** from that point on: its components
+  are shared with its own standalone use and cannot assume the slot holds their terminal.
+- **An entry point that finds the slot already set** is nested inside another execution on the same
+  context — a callback executing a second pipeline with its own context — and runs closure-based,
+  leaving the outer execution's slot alone.
+
+The fallback in each case is exactly the previous behaviour, so the cost of an unusual shape is the
+old allocation, never a wrong answer.
 
 ### Zero-cost telemetry
 

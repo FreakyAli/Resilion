@@ -482,14 +482,20 @@ Resilion is designed for high-performance, latency-sensitive scenarios:
 
 ### Benchmark summary
 
-Measured on an Apple M4 Pro against Polly.Core 8.5.2, same pipeline shapes both sides ([full results](benchmarks/results/README.md)):
+Measured on an Apple M4 Pro against Polly.Core 8.5.2, same pipeline shapes both sides, BenchmarkDotNet `--job medium` ([full results](benchmarks/results/README.md)):
 
 | Scenario | Resilion | Polly.Core | Notes |
 |----------|---------:|-----------:|-------|
-| Empty pipeline | 70 ns / 96 B | 60 ns / 0 B | Resilion allocates per-strategy closures; Polly's happy path is allocation-free |
-| Single retry (happy path) | 117 ns / 192 B | 169 ns / 0 B | Resilion faster in wall-clock time despite allocating |
-| Composite (Timeout+Retry+CB+Timeout) | 488 ns / 1120 B | 740 ns / 0 B | The realistic multi-strategy shape most apps run |
-| Same pipeline, **sync** execution | 62 ns / 192 B | — | Real sync path — no `Task` machinery. Was 53 ns before the retry loops were merged ([details](benchmarks/results/README.md#retry-loops-future-plans-27)) |
+| Empty pipeline | 79 ns / 96 B | 59 ns / 0 B | The 96 B is the per-call wrapper around your delegate; Polly's happy path is allocation-free |
+| Single retry (happy path) | 126 ns / 120 B | 165 ns / 0 B | Resilion faster in wall-clock time despite allocating |
+| Composite (Timeout+Retry+CB+Timeout) | 498 ns / 832 B | 761 ns / 0 B | The realistic multi-strategy shape most apps run; most of the bytes are the two timeouts' cancellation machinery |
+| Same pipeline, **sync** execution | 56 ns / 120 B | — | Real sync path — no `Task` machinery |
+
+These are zero-latency numbers: every call completes synchronously, which is where per-strategy
+allocation shows most. Under ~1 ms of simulated backend latency the picture reverses — through the
+standard HTTP handlers, Resilion allocates 3.94 KB per in-flight call to Polly's 5.37 KB and is
+faster (21.9 vs 23.3 μs/op at 64 in flight). See
+[benchmarks/results](benchmarks/results/README.md#under-realistic-latency-and-concurrently-future-plans-4).
 
 The composite figure includes the cost of race-free timeout cancellation classification: 32 B per
 timeout strategy, plus a `CancellationToken` registration whenever the token reaching that timeout
@@ -497,9 +503,11 @@ can be cancelled. A timeout nested inside another timeout always sees a cancella
 canonical total-plus-per-attempt shape above pays 144 B more than a version that misclassifies user
 cancellation as a timeout under a race. See [docs/tradeoffs.md](docs/tradeoffs.md).
 
-Resilion is consistently faster wall-clock, at the cost of small per-call allocations from the
-middleware chain's closures (tracked in [future-plans.md](docs/future-plans.md) item #4). If
-your workload does any real I/O per call — the overwhelmingly common case — this difference is
+Resilion is consistently faster wall-clock. Its remaining happy-path allocation is a fixed per-call
+cost — the wrapper around your delegate, plus what individual strategies need (a timeout's
+cancellation source and timer) — not a cost per strategy: the chain itself is pre-composed and
+allocates nothing per strategy ([docs/architecture.md](docs/architecture.md#per-call-pipeline-overhead-the-pre-composed-chain)).
+If your workload does any real I/O per call — the overwhelmingly common case — this difference is
 unlikely to be your bottleneck; if you're pushing hundreds of thousands of allocation-sensitive
 calls/sec with no I/O, benchmark your own shape before choosing.
 

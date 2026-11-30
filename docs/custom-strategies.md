@@ -171,6 +171,13 @@ handler that returns `default`.
 - On the sync path, invoke a user's `ResilienceEventHandler<TArgs>` with `InvokeSync`, never
   `.GetAwaiter().GetResult()` — see [above](#invoking-a-users-callback)
 - Implement `IDisposable` (inherited from `Strategy`) if you hold resources
+- A custom strategy costs one closure per call, and so does each strategy after it in the chain.
+  Built-in strategies share a pre-composed chain that allocates nothing per strategy; that relies on
+  the strategy calling `next` with the context it was given, which the library cannot verify for
+  yours. See [architecture.md](architecture.md#per-call-pipeline-overhead-the-pre-composed-chain)
+- A pipeline containing a custom strategy reports `MayRunAttemptsConcurrently == true`, because
+  the library cannot tell whether your strategy overlaps attempts. In `Resilion.Http` that means
+  discarded responses are disposed at the end of the call rather than eagerly
 - Pass `context.CancellationToken` to any async operations you call
 
 ## Compared to Polly

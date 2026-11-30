@@ -75,8 +75,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parallel or latency mode (the default) or with a delay generator, since sync hedging can only run
   attempts one after another; sequential hedging works
 
+- **Benchmark CI** (`.github/workflows/benchmarks.yml`). Benchmarks a base commit and the head
+  commit back to back on the same runner — a comparison against committed numbers from another
+  machine would be noise — and flags a mean regression > 10% outside ±2·SE, or bytes/op growing
+  from 0 or by > 15%. Manual dispatch and nightly against master, results in the job summary, never
+  fails the build
+- Decision benchmarks: `HttpLatencyBenchmarks` (handlers at ~1 ms latency, sequential and 64 in
+  flight), `TimeoutAllocationBenchmarks`, `LockPrimitiveBenchmarks` (net9.0, opt in with
+  `BenchNet9=true`) and `CircuitBreakerContentionBenchmarks` — the suite's first concurrent
+  benchmarks. Under realistic latency Resilion's standard handler allocates **less** than Polly's
+  (4.34 KB vs 5.37 KB per in-flight call), the reverse of the zero-latency figures. Multi-targeting
+  net9.0 for `System.Threading.Lock` was evaluated against a gate agreed in advance and rejected;
+  see `benchmarks/results/README.md`
+
+- **`Pipeline.MayRunAttemptsConcurrently` and `Pipeline<T>.MayRunAttemptsConcurrently`.** Whether
+  executing the pipeline may invoke the callback while an earlier invocation is still running.
+  Conservative: only parallel/latency hedging (or a delay generator) among built-in strategies, and
+  any custom strategy, since it cannot be inspected
+- **`AddResilienceHandler` pipelines dispose discarded responses eagerly when they can.**
+  `Resilion.Http` decided per handler kind — the standard handler eagerly, everything else at the
+  end of the call — so a custom or composed pipeline held each discarded response's connection
+  through the backoff. It now asks the built pipeline, so any pipeline whose attempts cannot
+  overlap disposes a discarded response as soon as the next attempt starts, sequential hedging
+  included
+
 ### Changed
 
+- **The strategy chain no longer allocates per strategy per call.** Each strategy received a
+  closure, `ctx => _next.ExecuteAsync(callback, ctx)`, built on every execution, so a pipeline of
+  N strategies cost N closures and N delegates per call, ~96 bytes each. Components now build their
+  "next" delegate once and read your callback from an internal slot on the context, so a pipeline
+  of built-in strategies costs the same per call with one strategy or five. Custom strategies,
+  pipelines composed with `AddPipeline`, and a second execution on a context already in use keep
+  the old closure path, which is the safe fallback in each case. Measured before and after on the same machine: the standard HTTP handler allocates 1,832 B per call instead of 2,240 B, and 2,376 B instead of 2,952 B when a retry fires, which is also 7% faster; a typed retry allocates 96 B instead of 192 B. One shape got slower: an untyped four-strategy pipeline is ~4% slower (477 to 498 ns) while allocating 26% less, the cost of a per-call type check on its cached delegate. Numbers in `benchmarks/results/README.md`
 - **Synchronous delays honour the pipeline's `TimeProvider`.** Sync retry backoff and sync chaos
   latency waited on `CancellationToken.WaitHandle` and ignored the configured provider, so no sync
   timing could be driven by `FakeTimeProvider` and every sync timing test needed real time. Both

@@ -86,7 +86,7 @@ public static class ResilionHttpClientBuilderExtensions
         // RequestReplay lives on the options, which are not materialised until the pipeline is
         // built — but the handler needs it at construction. Resolve it by building the options
         // once more here rather than reaching into the pipeline.
-        return AddHandler(builder, pipelineKey, sequentialAttempts: true, sp =>
+        return AddHandler(builder, pipelineKey, sp =>
         {
             var probe = new HttpStandardResilienceOptions
             {
@@ -159,12 +159,12 @@ public static class ResilionHttpClientBuilderExtensions
         var pipelineKey = PipelineKey(builder, "hedging");
         Register(builder, pipelineKey, (b, sp) => HttpPipelineFactory.ConfigureHedging(b, configure, sp));
 
-        // Hedged attempts can overlap, so cloning is mandatory and eager disposal is unsafe.
+        // Hedged attempts can overlap, so cloning is mandatory. Eager disposal is decided by the
+        // built pipeline: only sequential hedging gets it.
         // Whether HttpClient.Send is honoured depends on the hedging mode, which, like the
         // standard handler's RequestReplay, is only known by building the options.
         return AddHandler(
             builder, pipelineKey,
-            sequentialAttempts: false,
             _ => HttpRequestReplay.CloneRequest,
             sp =>
             {
@@ -252,7 +252,7 @@ public static class ResilionHttpClientBuilderExtensions
         Register(builder, pipelineKey, (b, sp) => HttpPipelineFactory.ConfigureCustom(b, configure, sp, requestReplay));
 
         // A caller-built pipeline may contain hedging, so attempts cannot be assumed sequential.
-        return AddHandler(builder, pipelineKey, sequentialAttempts: false, _ => requestReplay);
+        return AddHandler(builder, pipelineKey, _ => requestReplay);
     }
 
     /// <summary>
@@ -306,7 +306,6 @@ public static class ResilionHttpClientBuilderExtensions
 
     /// <param name="builder">The HTTP client builder.</param>
     /// <param name="pipelineKey">The registry key of the handler's pipeline.</param>
-    /// <param name="sequentialAttempts">Whether attempts can never overlap.</param>
     /// <param name="resolveReplay">Works out the request-replay mode from the root provider.</param>
     /// <param name="resolveSyncSendRefusal">
     /// Works out why <c>HttpClient.Send</c> must be refused, or <see langword="null"/> when it is
@@ -315,7 +314,6 @@ public static class ResilionHttpClientBuilderExtensions
     private static IHttpClientBuilder AddHandler(
         IHttpClientBuilder builder,
         string pipelineKey,
-        bool sequentialAttempts,
         Func<IServiceProvider, HttpRequestReplay> resolveReplay,
         Func<IServiceProvider, string?>? resolveSyncSendRefusal = null)
     {
@@ -345,7 +343,11 @@ public static class ResilionHttpClientBuilderExtensions
             var pipeline = sp.GetRequiredService<IPipelineProvider<string>>()
                 .GetPipeline<HttpResponseMessage>(pipelineKey);
 
-            return new ResilienceHandler(pipeline, replay.Value, sequentialAttempts, syncSendRefusal);
+            // Asked of the built pipeline rather than assumed per handler kind, so a pipeline from
+            // AddResilienceHandler, or a sequential hedging pipeline, disposes a discarded response
+            // as soon as the next attempt starts whenever its attempts provably cannot overlap.
+            return new ResilienceHandler(
+                pipeline, replay.Value, sequentialAttempts: !pipeline.MayRunAttemptsConcurrently, syncSendRefusal);
         });
 
         return builder;

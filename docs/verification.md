@@ -130,7 +130,7 @@ grep -n 'public PipelineBuilder AddPipeline\|public PipelineBuilder<TResult> Add
 # Note: the Debug.WriteLine in WarnTypeMismatch is [Conditional("DEBUG")], so it is compiled OUT
 # of the Release assembly that ships to NuGet. Do not describe it as a diagnostic consumers see.
 
-# Is WhenAny still called in a loop?  (future-plans #11)
+# Is WhenAny still called in a loop?  (retired #11 — accepted, see its retired row)
 grep -n 'Task.WhenAny\|Task.WhenEach' src/Resilion/Hedging/HedgingStrategy.cs
 # Expected 2026-11-30: WhenAny at :65, :66, :137, :363. No WhenEach (net8.0 target).
 # :65-66 is the hedging-delay race and is correct as written — see the comment at :70-73.
@@ -153,8 +153,7 @@ grep -rn 'WaitHandle.WaitOne' src/ --include='*.cs' | grep -v /obj/
 #   Internal/SyncOverAsync.cs:75   RunOnThreadPool — the one shared sync-over-async helper for
 #                                  event handlers and async fallback factories, taken only under
 #                                  a non-default TaskScheduler. No token, deliberately (retired #70)
-# One WaitHandle.WaitOne site: Internal/SyncDelay.cs:11
-29, the system-clock fast path of the one
+# One WaitHandle.WaitOne site: Internal/SyncDelay.cs:29, the system-clock fast path of the one
 # synchronous wait, used by retry and chaos latency. Any other TimeProvider gets a timer from it
 # (retired #9). A WaitOne anywhere else is a sync delay that ignores the TimeProvider again.
 grep -n 'sync-over-async\|No blocking calls\|true sync' README.md docs/comparison-with-polly.md
@@ -170,10 +169,20 @@ dotnet run -c Release --project benchmarks/Resilion.Benchmarks
 ## Build configuration
 
 ```bash
-# Target frameworks and lock primitive  (future-plans #54)
+# Is the strategy chain pre-composed?  (retired #4)
+grep -n 'ExecuteChainAsync\|ExecuteChain<' src/Resilion/Internal/PipelineComponent.cs src/Resilion/PipelineBuilder.cs
+grep -rn 'ChainTerminal =' src --include='*.cs' | grep -v '/obj/'
+# Expected 2026-11-30: every PipelineComponent overrides ExecuteChain(Async). ChainTerminal is
+# written only by PipelineComponent.Run(Async), ResilienceContext.Reset, the ExecuteOutcome(Async)
+# entry points (to release it) and hedging's per-attempt copy. A write anywhere else breaks the
+# invariant that a retry re-invoking "next" reaches the same callback.
+# tests/Resilion.Tests/PrecomposedChainTests.cs pins the allocation and the edge cases.
+
+# Target frameworks and lock primitive  (retired #54 — evaluated and rejected)
 grep -n 'TargetFramework\|TargetFrameworks\|LangVersion' src/Directory.Build.props
 grep -rn 'System.Threading.Lock\|NET9_0_OR_GREATER' src/ --include='*.cs' | grep -v '/obj/'
-# Expected today: net8.0 (singular), LangVersion 12.0, 0 hits for Lock/NET9.
+# Expected 2026-11-30: net8.0 (singular), 0 hits for Lock/NET9. A hit means someone multi-targeted
+# without re-reading #54's numbers in benchmarks/results/README.md.
 
 # Coverage tooling  (future-plans #47)
 grep -n 'coverlet\|CodeCoverage\|TestingPlatformDotnetTestSupport' tests/Directory.Build.props
@@ -217,8 +226,8 @@ grep -niE 'grep (confirms|across)|confirmed via grep' docs/future-plans.md
 echo "entries: $(grep -c '^### [0-9]' docs/future-plans.md)  \
 status: $(grep -c '^\*\*Status:\*\*' docs/future-plans.md)  \
 verified: $(grep -c '^\*\*Verified:\*\*' docs/future-plans.md)"
-# Expected 2026-11-30: 8 / 8 / 8 (since 1.0.0: #9, #27, #63, #64, #65, #66, #67, #68, #69, #70,
-# #71, #72 retired; #72 and #73 filed).
+# Expected 2026-11-30: 3 / 3 / 3 (since 1.0.0: #4, #9, #11, #27, #48, #54, #63, #64, #65, #66,
+# #67, #68, #69, #70, #71, #72, #73 retired; #72 and #73 filed).
 
 # No dangling item references anywhere in the docs. A reference resolves if it matches either an
 # active entry or a row in the Retired items table — pointing at a retired number is legitimate.

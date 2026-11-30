@@ -18,6 +18,28 @@ namespace Resilion;
 public abstract class Strategy : IDisposable, IAsyncDisposable
 {
     /// <summary>
+    /// Whether this strategy may invoke its callback again while an earlier invocation is still
+    /// running — overlapping attempts, as parallel hedging does.
+    /// </summary>
+    /// <remarks>
+    /// Internal and conservative: a strategy defined outside the library cannot be inspected, so
+    /// it is assumed to overlap. Every built-in strategy overrides this with what it actually does.
+    /// Surfaced publicly as <see cref="Pipeline.MayRunAttemptsConcurrently"/>.
+    /// </remarks>
+    internal virtual bool MayInvokeCallbackConcurrently => true;
+
+    /// <summary>
+    /// Whether this strategy only ever invokes its callback with the context it received — or,
+    /// for hedging, with per-attempt contexts it prepares itself — so the pre-composed chain can
+    /// hand it a cached "next" delegate that reads the terminal from the context.
+    /// </summary>
+    /// <remarks>
+    /// Conservative like <see cref="MayInvokeCallbackConcurrently"/>: a custom strategy may pass
+    /// any context, so it gets a per-call closure as before (future-plans #4).
+    /// </remarks>
+    internal virtual bool PassesContextThrough => false;
+
+    /// <summary>
     /// Executes the resilience logic around the given callback.
     /// </summary>
     /// <typeparam name="TResult">The result type of the operation.</typeparam>
@@ -88,6 +110,28 @@ public abstract class Strategy : IDisposable, IAsyncDisposable
 /// </remarks>
 public abstract class Strategy<TResult> : IDisposable, IAsyncDisposable
 {
+    /// <summary>
+    /// Whether this strategy may invoke its callback again while an earlier invocation is still
+    /// running — overlapping attempts, as parallel hedging does.
+    /// </summary>
+    /// <remarks>
+    /// Internal and conservative: a strategy defined outside the library cannot be inspected, so
+    /// it is assumed to overlap. Every built-in strategy overrides this with what it actually does.
+    /// Surfaced publicly as <see cref="Pipeline.MayRunAttemptsConcurrently"/>.
+    /// </remarks>
+    internal virtual bool MayInvokeCallbackConcurrently => true;
+
+    /// <summary>
+    /// Whether this strategy only ever invokes its callback with the context it received — or,
+    /// for hedging, with per-attempt contexts it prepares itself — so the pre-composed chain can
+    /// hand it a cached "next" delegate that reads the terminal from the context.
+    /// </summary>
+    /// <remarks>
+    /// Conservative like <see cref="MayInvokeCallbackConcurrently"/>: a custom strategy may pass
+    /// any context, so it gets a per-call closure as before (future-plans #4).
+    /// </remarks>
+    internal virtual bool PassesContextThrough => false;
+
     /// <summary>
     /// Executes the resilience logic around the given callback.
     /// </summary>

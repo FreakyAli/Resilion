@@ -31,6 +31,15 @@ internal static class SyncDelay
             return;
         }
 
+        // Matches the system-clock path for a zero delay: observe cancellation, then return,
+        // without creating a timer whose zero due time a custom provider may not fire until
+        // the clock is next advanced.
+        cancellationToken.ThrowIfCancellationRequested();
+        if (delay == TimeSpan.Zero)
+        {
+            return;
+        }
+
         // Deliberately not disposed: ITimer.Dispose does not wait for a callback already in
         // flight, so disposing the event could race a late Set into ObjectDisposedException on a
         // timer thread. A ManualResetEventSlim that is never asked for its WaitHandle holds no
@@ -46,5 +55,9 @@ internal static class SyncDelay
         // Throws OperationCanceledException carrying the token if it is cancelled first — the same
         // exception the system-clock path produces through ThrowIfCancellationRequested.
         elapsed.Wait(cancellationToken);
+
+        // Wait returns normally if the timer won a race with cancellation; the system-clock path
+        // throws in that case, so check again to keep the two paths identical.
+        cancellationToken.ThrowIfCancellationRequested();
     }
 }

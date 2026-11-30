@@ -12,6 +12,8 @@
          makes TargetFramework evaluate empty and surfaces as NETSDK1013.) -->
     <TargetFrameworks>net8.0</TargetFrameworks>
     <TargetFrameworks Condition="'$(BenchNet10)' == 'true'">net8.0;net10.0</TargetFrameworks>
+    <!-- future-plans #54: System.Threading.Lock exists from net9.0. Opt in with -p:BenchNet9=true. -->
+    <TargetFrameworks Condition="'$(BenchNet9)' == 'true'">net8.0;net9.0</TargetFrameworks>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

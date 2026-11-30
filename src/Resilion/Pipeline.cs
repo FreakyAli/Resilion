@@ -23,9 +23,30 @@ public sealed class Pipeline : IDisposable, IAsyncDisposable
     private readonly ResilienceContextPool _pool;
     private readonly string? _name;
 
+    /// <summary>
+    /// Gets whether executing this pipeline may invoke your callback again while an earlier
+    /// invocation is still running — overlapping attempts.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <see langword="false"/> means every attempt finishes before the next begins, so an attempt's
+    /// result can be cleaned up as soon as another starts. <c>Resilion.Http</c> uses this to
+    /// dispose a discarded <c>HttpResponseMessage</c> eagerly instead of at the end of the call.
+    /// </para>
+    /// <para>
+    /// The answer is conservative. Among built-in strategies only hedging overlaps attempts, and
+    /// only in parallel or latency mode or with a <c>HedgingDelayGenerator</c>; sequential hedging
+    /// does not. A custom strategy cannot be inspected, so a pipeline containing one reports
+    /// <see langword="true"/>. Pipelines composed with <c>AddPipeline</c> are included. Fixed when
+    /// the pipeline is built.
+    /// </para>
+    /// </remarks>
+    public bool MayRunAttemptsConcurrently { get; }
+
     internal Pipeline(PipelineComponent component, ResilienceContextPool? pool = null, string? name = null)
     {
         _component = component;
+        MayRunAttemptsConcurrently = component.MayRunAttemptsConcurrently;
         _pool = pool ?? ResilienceContextPool.Shared;
         _name = name;
     }
@@ -98,7 +119,8 @@ public sealed class Pipeline : IDisposable, IAsyncDisposable
             // Set pipeline name in context for telemetry correlation
             context.PipelineName = _name;
 
-            var outcome = await _component.ExecuteAsync<TResult>(
+            var outcome = await PipelineComponent.RunAsync<TResult>(
+                _component,
                 async ctx =>
                 {
                     try
@@ -155,7 +177,8 @@ public sealed class Pipeline : IDisposable, IAsyncDisposable
             // Set pipeline name in context for telemetry correlation
             context.PipelineName = _name;
 
-            var outcome = await _component.ExecuteAsync<VoidResult>(
+            var outcome = await PipelineComponent.RunAsync<VoidResult>(
+                _component,
                 async ctx =>
                 {
                     try
@@ -197,9 +220,18 @@ public sealed class Pipeline : IDisposable, IAsyncDisposable
         ArgumentNullException.ThrowIfNull(context);
         context.PipelineName = _name;
 
-        return _component.ExecuteAsync(
-            ctx => action(state, ctx),
-            context);
+        // The context is caller-owned and may outlive this call, so release the terminal slot
+        // when this call took it and finished synchronously. If it suspended, the slot is left
+        // set; a later execution on this context then sees it occupied and takes the closure-based
+        // chain — correct, just without the #4 saving.
+        var ownsSlot = context.ChainTerminal is null;
+        var task = PipelineComponent.RunAsync(_component, ctx => action(state, ctx), context);
+        if (ownsSlot && task.IsCompleted)
+        {
+            context.ChainTerminal = null;
+        }
+
+        return task;
     }
 
     // ──────────────────────────────────────────────────────────────────
@@ -227,7 +259,8 @@ public sealed class Pipeline : IDisposable, IAsyncDisposable
         context.PipelineName = _name;
         try
         {
-            var outcome = _component.Execute<TResult>(
+            var outcome = PipelineComponent.Run<TResult>(
+                _component,
                 ctx =>
                 {
                     try
@@ -322,16 +355,19 @@ public sealed class Pipeline : IDisposable, IAsyncDisposable
         // Marked synchronous like Execute's pooled context, but restored afterwards: this context
         // is caller-owned and may be handed to ExecuteOutcomeAsync next without a pool round trip.
         var wasSynchronous = context.IsSynchronous;
+        var ownsSlot = context.ChainTerminal is null;
         context.IsSynchronous = true;
         try
         {
-            return _component.Execute(
-                ctx => action(state, ctx),
-                context);
+            return PipelineComponent.Run(_component, ctx => action(state, ctx), context);
         }
         finally
         {
             context.IsSynchronous = wasSynchronous;
+            if (ownsSlot)
+            {
+                context.ChainTerminal = null;
+            }
         }
     }
 
