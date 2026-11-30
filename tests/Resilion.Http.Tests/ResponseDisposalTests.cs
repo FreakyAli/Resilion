@@ -357,4 +357,89 @@ public class ResponseDisposalTests
         var late = contents[^1];
         Assert.True(late.IsDisposed, "a response produced after completion was leaked");
     }
+
+    // ── Eager disposal follows the pipeline, not the handler kind (future-plans #73) ──
+
+    /// <summary>
+    /// Records, at each attempt after the first, whether the previous attempt's response had
+    /// already been disposed — i.e. whether disposal was eager.
+    /// </summary>
+    private static (StubHttpMessageHandler Stub, List<bool> PreviousDisposedAtNextAttempt) EagerProbe()
+    {
+        var contents = new List<DisposeTrackingContent>();
+        var observations = new List<bool>();
+        var stub = new StubHttpMessageHandler((_, attempt, _) =>
+        {
+            lock (contents)
+            {
+                if (attempt > 0)
+                {
+                    observations.Add(contents[attempt - 1].IsDisposed);
+                }
+
+                var content = new DisposeTrackingContent();
+                contents.Add(content);
+                return Task.FromResult(new HttpResponseMessage(
+                    attempt < 2 ? HttpStatusCode.InternalServerError : HttpStatusCode.OK)
+                { Content = content });
+            }
+        });
+        return (stub, observations);
+    }
+
+    [Fact]
+    public async Task CustomPipeline_WithSequentialStrategies_DisposesEagerly()
+    {
+        // Before #73 every AddResilienceHandler pipeline deferred disposal to the end of the call.
+        var (stub, observations) = EagerProbe();
+        var (provider, client) = TestClientFactory.Build(stub, b =>
+            b.AddResilienceHandler("custom", p => p.AddRetry(new RetryStrategyOptions<HttpResponseMessage>
+            {
+                MaxRetryAttempts = 3,
+                Delay = RetryDelay.None,
+                ShouldHandle = HttpResiliencePredicates.IsTransient,
+            })));
+        using var scope = provider;
+
+        using var response = await SendAsync(client);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal([true, true], observations);
+    }
+
+    [Fact]
+    public async Task ComposedStandardPipeline_DisposesEagerly()
+    {
+        var (stub, observations) = EagerProbe();
+        var (provider, client) = TestClientFactory.Build(stub, b =>
+            b.AddResilienceHandler("composed", p => p.AddStandardResilienceStrategies(o =>
+                o.Retry = o.Retry with { Delay = RetryDelay.None })));
+        using var scope = provider;
+
+        using var response = await SendAsync(client);
+
+        Assert.Equal([true, true], observations);
+    }
+
+    [Fact]
+    public async Task CustomPipeline_WithACustomStrategy_StaysDeferred()
+    {
+        // A strategy the library cannot inspect might overlap attempts, so disposal must not be
+        // eager: the earlier responses are still open when the next attempt starts.
+        var (stub, observations) = EagerProbe();
+        var (provider, client) = TestClientFactory.Build(stub, b =>
+            b.AddResilienceHandler("custom", p => p
+                .AddStrategy("opaque", (ctx, next) => next(ctx))
+                .AddRetry(new RetryStrategyOptions<HttpResponseMessage>
+                {
+                    MaxRetryAttempts = 3,
+                    Delay = RetryDelay.None,
+                    ShouldHandle = HttpResiliencePredicates.IsTransient,
+                })));
+        using var scope = provider;
+
+        using var response = await SendAsync(client);
+
+        Assert.Equal([false, false], observations);
+    }
 }

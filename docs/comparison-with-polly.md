@@ -14,7 +14,7 @@ what you add.
 
 **Real synchronous execution for every built-in strategy.** Polly's synchronous surface exists, but
 under the hood several code paths still route through `Task`/`ValueTask` machinery. Resilion's
-`Execute()` path uses real synchronous primitives — `Thread.Sleep`, `WaitHandle` — in every
+`Execute()` path uses real synchronous primitives — a cancellation-aware blocking wait — in every
 built-in strategy. This matters for ASP.NET Framework, WinForms/WPF UI threads, and any code that
 can't safely call `.GetAwaiter().GetResult()` on an async path without risking deadlock.
 
@@ -23,8 +23,7 @@ exact shape of it: the *strategies* are synchronous, but async work you hand the
 An async fallback factory or event handler is still sync-over-async, but it does not hop threads:
 the `SynchronizationContext` is cleared for the duration of the call, so the callback starts on the
 calling thread (only under a non-default `TaskScheduler` does it run on the pool). Sync
-hedging is sequential-only and throws for parallel/latency modes. Sync delays — retry backoff and
-injected chaos latency — bypass `TimeProvider`, so they aren't fake-clock testable. Custom
+hedging is sequential-only and throws for parallel/latency modes. Custom
 strategies must override `Execute` themselves. See the "Sync and Async" section of the
 [README](../README.md) for the list.
 
@@ -58,9 +57,11 @@ productive.
 
 **HTTP specifics Polly's handler still does better.** Both libraries now give you
 `AddStandardResilienceHandler()` on `IHttpClientBuilder` (see [http.md](http.md)), but Polly's
-package additionally supports per-endpoint hedging routing, works with synchronous
-`HttpClient.Send`, and binds its standard options from `IConfiguration`. Resilion does none of
-those yet. (Both now honour `Retry-After` on retried responses by default.)
+package additionally supports per-endpoint hedging routing, binds its standard options from
+`IConfiguration`, and runs its hedging handler under synchronous `HttpClient.Send`. Resilion
+supports `Send` for the standard handler and custom pipelines, but its hedging handler refuses
+`Send` outside sequential mode rather than quietly running attempts one at a time. (Both honour
+`Retry-After` on retried responses by default.)
 
 **A dedicated testing package.** Polly has patterns and (community) packages for asserting on
 pipeline behavior in tests. Resilion doesn't have a `Resilion.Testing` package yet — you write

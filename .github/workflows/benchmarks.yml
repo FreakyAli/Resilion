@@ -1,0 +1,165 @@
+name: Benchmarks
+
+# future-plans #48. Compares two commits by benchmarking BOTH on the same runner, in the same
+# job, back to back. GitHub-hosted runners are too noisy, and too different from whatever machine
+# produced benchmarks/results, for a comparison against committed numbers to mean anything.
+#
+# Rollout, deliberately cautious: manual dispatch plus a nightly run against master. Never fails
+# the build (continue-on-error), and reports to the job summary only. A pull_request trigger and
+# a sticky PR comment come later, once this has proven stable — a benchmark job that fails
+# spuriously gets ignored, then disabled, then deleted.
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: 'Base ref to compare against (default: merge-base with origin/master)'
+        required: false
+        default: ''
+      filter:
+        description: 'BenchmarkDotNet --filter patterns, space separated'
+        required: false
+        default: '*PipelineOverheadBenchmarks* *RetryLoopBenchmarks* *TimeoutAllocationBenchmarks*'
+  schedule:
+    # Nightly: master now vs master 24 hours ago. Cheap, catches drift, zero PR latency.
+    - cron: '17 3 * * *'
+
+env:
+  DOTNET_VERSION: '8.0.x'
+  DEFAULT_FILTER: '*PipelineOverheadBenchmarks* *RetryLoopBenchmarks* *TimeoutAllocationBenchmarks*'
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Choose the commits to compare
+        id: refs
+        env:
+          INPUT_BASE: ${{ github.event.inputs.base }}
+        run: |
+          head=$(git rev-parse HEAD)
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            base=$(git rev-list -1 --before="24 hours ago" HEAD)
+          elif [ -n "$INPUT_BASE" ]; then
+            base=$(git rev-parse "$INPUT_BASE")
+          else
+            base=$(git merge-base HEAD origin/master)
+          fi
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          if [ -z "$base" ] || [ "$base" = "$head" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Nothing to compare: base and head are the same commit." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # The base checkout must live OUTSIDE the repository: BenchmarkDotNet searches the working
+      # tree for the benchmark project by name and refuses to run if it finds two.
+      - name: Check out base
+        if: steps.refs.outputs.skip != 'true'
+        run: git worktree add "$RUNNER_TEMP/base" "${{ steps.refs.outputs.base }}"
+
+      - name: Benchmark base
+        if: steps.refs.outputs.skip != 'true'
+        working-directory: ${{ runner.temp }}/base
+        env:
+          FILTER: ${{ github.event.inputs.filter || env.DEFAULT_FILTER }}
+        run: |
+          # A class missing from the base commit is skipped by the filter, not an error.
+          set -f   # the filter patterns are BenchmarkDotNet globs, not shell globs
+          dotnet run -c Release -f net8.0 --project benchmarks/Resilion.Benchmarks -- \
+            --filter $FILTER --job short --exporters json --artifacts "$RUNNER_TEMP/out-base" || true
+
+      - name: Benchmark head
+        if: steps.refs.outputs.skip != 'true'
+        env:
+          FILTER: ${{ github.event.inputs.filter || env.DEFAULT_FILTER }}
+        run: |
+          set -f   # the filter patterns are BenchmarkDotNet globs, not shell globs
+          dotnet run -c Release -f net8.0 --project benchmarks/Resilion.Benchmarks -- \
+            --filter $FILTER --job short --exporters json --artifacts "$RUNNER_TEMP/out-head"
+
+      - name: Compare
+        if: steps.refs.outputs.skip != 'true'
+        run: |
+          collect() {
+            # One row per benchmark that produced a measurement: name, mean (ns), standard error
+            # (ns), bytes/op. A run that failed outright leaves no report, so emit [] rather than
+            # letting jq wait on stdin.
+            files=$(find "$1" -name '*-report*.json' ! -name '*-brief*' 2>/dev/null)
+            if [ -z "$files" ]; then echo '[]'; return; fi
+            jq -s '[ .[].Benchmarks[] | select(.Statistics.Mean != null) | {
+                name: .FullName,
+                mean: .Statistics.Mean,
+                se: .Statistics.StandardError,
+                bytes: (.Memory.BytesAllocatedPerOperation // 0)
+              } ]' $files
+          }
+          collect "$RUNNER_TEMP/out-base" > base.json
+          collect "$RUNNER_TEMP/out-head" > head.json
+
+          base_n=$(jq length base.json)
+          head_n=$(jq length head.json)
+          matched=$(jq -n --slurpfile b base.json --slurpfile h head.json \
+            '[ $h[0][] | select(.name as $n | any($b[0][]; .name == $n)) ] | length')
+          if [ "$base_n" -eq 0 ] || [ "$head_n" -eq 0 ] || [ "$matched" -eq 0 ]; then
+            {
+              echo "## Benchmarks: \`${{ steps.refs.outputs.base }}\` → \`${{ steps.refs.outputs.head }}\`"
+              echo
+              echo "**Comparison unavailable.** Valid measurements: base $base_n, head $head_n, in common $matched. See the step logs and the raw results artifact."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::Benchmark comparison unavailable — see the job summary."
+            exit 0
+          fi
+
+          # Flag, per future-plans #48:
+          #   time:  mean regressed > 10% AND the head mean lies outside base mean ± 2·SE
+          #   bytes: any increase from 0 B, or > 15% otherwise
+          jq -r -n --slurpfile b base.json --slurpfile h head.json '
+            ($b[0] | map({(.name): .}) | add // {}) as $base
+            | "| Benchmark | Base mean | Head mean | Δ time | Base B/op | Head B/op | Flag |",
+              "|---|---:|---:|---:|---:|---:|---|",
+              ( $h[0][] | select($base[.name]) | . as $x | $base[.name] as $y
+                | (($x.mean - $y.mean) / $y.mean * 100) as $dt
+                | ( (if $dt > 10 and ($x.mean > $y.mean + 2 * $y.se) then "⚠️ time" else "" end)
+                  + (if ($y.bytes == 0 and $x.bytes > 0)
+                        or ($y.bytes > 0 and ($x.bytes - $y.bytes) / $y.bytes * 100 > 15)
+                     then " ⚠️ bytes" else "" end) ) as $flag
+                | "| \($x.name) | \($y.mean | floor) ns | \($x.mean | floor) ns | \($dt * 10 | round / 10)% | \($y.bytes) | \($x.bytes) | \($flag) |" )
+          ' > table.md
+
+          {
+            echo "## Benchmarks: \`${{ steps.refs.outputs.base }}\` → \`${{ steps.refs.outputs.head }}\`"
+            echo
+            echo "ShortRun on a shared runner: treat a flag as a reason to re-run locally, not as a verdict."
+            echo
+            cat table.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if grep -q '⚠️' table.md; then
+            echo "::warning::Possible benchmark regression — see the job summary."
+          fi
+
+      - name: Upload raw results
+        if: steps.refs.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results
+          path: |
+            ${{ runner.temp }}/out-base/results
+            ${{ runner.temp }}/out-head/results

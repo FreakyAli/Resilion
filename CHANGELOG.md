@@ -39,8 +39,82 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   created with its public constructor has none, and the overloads throw
   `InvalidOperationException` at registration rather than at first build
 
+- **`FallbackAction<T>.From` and `FallbackAction<T>.FromAsync` — fallback factories as bare
+  lambdas.** `FallbackAction<T>` is a struct, and C# does not convert a lambda to a struct, so
+  `FallbackAction = ctx => …` was `CS1660` and a factory had to be assigned to a typed `Func`
+  variable first. The two factories take the delegate as a parameter, where a lambda converts:
+  `FallbackAction = FallbackAction<string>.From(ctx => …)`. Separate names keep an `async` lambda
+  unambiguous. The implicit conversions are unchanged, so nothing that compiled stops compiling
+
+- **`ResilienceEventHandlerExtensions.InvokeSync` is public.** It is how the built-in strategies
+  run a user's event handler on the synchronous path without deadlocking under a
+  `SynchronizationContext` or a non-default `TaskScheduler`; a custom strategy that invokes its
+  own callbacks from `Execute` previously had to reimplement that, or deadlock under WPF and
+  WinForms. Now also null-checks its handler
+
+- **`AddStandardResilienceStrategies` and `AddStandardHedgingStrategies` — the standard HTTP
+  pipelines as a building block.** Extensions on `PipelineBuilder<HttpResponseMessage>`, so
+  `AddResilienceHandler(key, b => b.AddStandardResilienceStrategies().AddChaosOutcome(…))` gets the
+  standard strategies, order, HTTP defaults and validation plus your additions. Chaos injection
+  into the standard pipeline was previously only possible by copying its defaults, which then
+  drifted. `AddStandardResilienceHandler` and `AddStandardHedgingHandler` are now built from these
+  same methods, so the two paths cannot diverge. `Resilion.Http` gains no `Resilion.Chaos`
+  dependency. On this path request replay is `AddResilienceHandler`'s argument (setting
+  `o.RequestReplay` throws rather than being ignored), and the hedging block requires
+  `CloneRequest`
+
+- **`Pipeline.ExecuteOutcome` and `Pipeline<T>.ExecuteOutcome` — the synchronous counterpart of
+  `ExecuteOutcomeAsync`.** Returns the `Outcome<T>` instead of throwing its exception, through the
+  pipeline's real sync path. Same contract as the async form: the caller owns the context
+- **`HttpClient.Send` goes through the pipeline.** It threw `NotSupportedException` in 1.0.0,
+  because a sync path needed the outcome-returning execute above. The standard handler and
+  `AddResilienceHandler` pipelines now run synchronously end to end — each attempt calls the inner
+  handler's `Send`, nothing blocks on a task — with the same response disposal, request replay and
+  `Retry-After` as `SendAsync`. `CloneRequest` buffers with `HttpContent.CopyTo`, so cloning is
+  synchronous too. `AddStandardHedgingHandler` still refuses `Send` with `NotSupportedException` in
+  parallel or latency mode (the default) or with a delay generator, since sync hedging can only run
+  attempts one after another; sequential hedging works
+
+- **Benchmark CI** (`.github/workflows/benchmarks.yml`). Benchmarks a base commit and the head
+  commit back to back on the same runner — a comparison against committed numbers from another
+  machine would be noise — and flags a mean regression > 10% outside ±2·SE, or bytes/op growing
+  from 0 or by > 15%. Manual dispatch and nightly against master, results in the job summary, never
+  fails the build
+- Decision benchmarks: `HttpLatencyBenchmarks` (handlers at ~1 ms latency, sequential and 64 in
+  flight), `TimeoutAllocationBenchmarks`, `LockPrimitiveBenchmarks` (net9.0, opt in with
+  the `BenchNet9=true` environment variable) and `CircuitBreakerContentionBenchmarks` — the suite's first concurrent
+  benchmarks. Under realistic latency Resilion's standard handler allocates **less** than Polly's
+  (3.94 KB vs 5.37 KB per in-flight call; 4.34 KB before the strategy-chain change below), the reverse of the zero-latency figures. Multi-targeting
+  net9.0 for `System.Threading.Lock` was evaluated against a gate agreed in advance and rejected;
+  see `benchmarks/results/README.md`
+
+- **`Pipeline.MayRunAttemptsConcurrently` and `Pipeline<T>.MayRunAttemptsConcurrently`.** Whether
+  executing the pipeline may invoke the callback while an earlier invocation is still running.
+  Conservative: only parallel/latency hedging (or a delay generator) among built-in strategies, and
+  any custom strategy, since it cannot be inspected
+- **`AddResilienceHandler` pipelines dispose discarded responses eagerly when they can.**
+  `Resilion.Http` decided per handler kind — the standard handler eagerly, everything else at the
+  end of the call — so a custom or composed pipeline held each discarded response's connection
+  through the backoff. It now asks the built pipeline, so any pipeline whose attempts cannot
+  overlap disposes a discarded response as soon as the next attempt starts, sequential hedging
+  included
+
 ### Changed
 
+- **The strategy chain no longer allocates per strategy per call.** Each strategy received a
+  closure, `ctx => _next.ExecuteAsync(callback, ctx)`, built on every execution, so a pipeline of
+  N strategies cost N closures and N delegates per call, ~96 bytes each. Components now build their
+  "next" delegate once and read your callback from an internal slot on the context, so the chain
+  itself adds nothing per strategy: adding a built-in strategy adds only what that strategy needs
+  (a timeout's cancellation source and timer, say), and a retry or circuit breaker adds nothing. Custom strategies,
+  pipelines composed with `AddPipeline`, and a second execution on a context already in use keep
+  the old closure path, which is the safe fallback in each case. Measured before and after on the same machine: the standard HTTP handler allocates 1,832 B per call instead of 2,240 B, and 2,376 B instead of 2,952 B when a retry fires, which is also 7% faster; a typed retry allocates 96 B instead of 192 B. One shape got slower: an untyped four-strategy pipeline is ~4% slower (477 to 498 ns) while allocating 26% less, the cost of a per-call type check on its cached delegate. Numbers in `benchmarks/results/README.md`
+- **Synchronous delays honour the pipeline's `TimeProvider`.** Sync retry backoff and sync chaos
+  latency waited on `CancellationToken.WaitHandle` and ignored the configured provider, so no sync
+  timing could be driven by `FakeTimeProvider` and every sync timing test needed real time. Both
+  now go through one internal wait: the system clock keeps the old allocation-free `WaitHandle`
+  path exactly, and any other provider has the delay's timer created from it. Cancellation still
+  interrupts the wait with the same `OperationCanceledException`
 - **A pipeline build that throws is no longer cached forever.** The registry cached each pipeline
   in a `Lazy<T>`, which caches a factory's exception: one failed build — a dependency not yet
   ready, bad values from a reload — left that key broken for the life of the process unless
@@ -76,12 +150,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the pipelines are registered with the new `IServiceProvider` overload and receive the registry's
   own root provider
 
+- **A hedged attempt copied its context when it started, not when it was launched.** Async attempts
+  run on the thread pool, and each copied the parent context from there. An `OnHedging` handler
+  preparing the next attempt could therefore leak into the previous one. An attempt that started
+  only after hedging had returned — its cleanup wait is bounded — read a parent context already
+  back in the pool, possibly in use by another execution. The copy is now taken at launch, on the
+  strategy's own thread.
+
 ### Documentation
 
 - README's fallback factory samples did not compile: a bare lambda does not convert to the
   `FallbackAction<T>` struct (`CS1660`), and the async sample used a `FallbackActionAsync`
   property that does not exist. Both now use typed delegates, as does `FallbackAction`'s XML
-  example. The API gap itself is tracked as future-plans #72
+  example; they now use `From`/`FromAsync` (below)
+- `docs/fallback.md`'s `OnFallback` example returned `void`, which does not convert to an event
+  handler; it now returns `default`
 - `docs/retry.md` and `docs/testing.md` assigned an `Action<RetryAttemptEvent>` to `OnRetry`,
   which has not compiled since 1.0 made the handler a delegate. Both now use a lambda
 - `comparison-with-polly.md` and `migration-from-polly.md` no longer claim Polly's

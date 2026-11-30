@@ -20,22 +20,23 @@ Full per-class output (including method docs) is in the sibling `.md` files in t
 | Benchmark | Mean | Allocated |
 |-----------|-----:|----------:|
 | Direct call (no pipeline) | ~0 ns | 0 B |
-| Resilion — empty pipeline | 70 ns | 96 B |
-| Polly — empty pipeline | 60 ns | 0 B |
-| Resilion — single retry | 116 ns | 192 B |
-| Polly — single retry | 167 ns | 0 B |
-| Resilion — composite (Timeout+Retry+CB+Timeout) | 476 ns | 1120 B |
-| Polly — composite (same shape) | 745 ns | 0 B |
-| Resilion — single retry, **sync** | 53 ns | 192 B |
+| Resilion — empty pipeline | 79 ns | 96 B |
+| Polly — empty pipeline | 59 ns | 0 B |
+| Resilion — single retry | 126 ns | 120 B |
+| Polly — single retry | 165 ns | 0 B |
+| Resilion — composite (Timeout+Retry+CB+Timeout) | 498 ns | 832 B |
+| Polly — composite (same shape) | 761 ns | 0 B |
+| Resilion — single retry, **sync** | 56 ns | 120 B |
 
-Resilion's happy-path allocation is non-zero (Polly.Core's is zero here) but its wall-clock time
-is consistently lower across every shape tested, including the composite pipeline most
-applications actually run. The allocations come from per-strategy closures in the middleware
-chain — see [future-plans.md](../../docs/future-plans.md) item #4 and
-[tradeoffs.md](../../docs/tradeoffs.md).
+Re-measured 2026-11-30 with `--job medium` after future-plans #4 (see
+[Pre-composed chain](#pre-composed-chain-future-plans-4) below). Resilion's happy-path allocation is
+non-zero (Polly.Core's is zero here). Its wall-clock time is lower on the retry and composite
+shapes, and higher on the empty pipeline (79 ns against 59 ns). What it allocates is per call, not per strategy: the wrapper around your delegate,
+and what individual strategies need — most of the composite's 832 B is its two timeouts'
+cancellation machinery (see [Timeout allocation](#timeout-allocation-future-plans-5)).
 
-The composite figure moved from 393 ns / 976 B in the previous run. Two things changed, and it is
-worth separating them:
+**History, before #4.** The composite figure once moved from 393 ns / 976 B to 476 ns / 1120 B. Two
+things changed, and it is worth separating them:
 
 - **976 B → 1120 B is a real regression, and deliberate.** The composite total is measured; the
   breakdown that follows is **attribution**, not a separate measurement, and no benchmark report
@@ -45,8 +46,8 @@ worth separating them:
   reaching that timeout can be cancelled; the outer timeout replaces the context token with a
   cancellable one, so the **inner** timeout is taken to pay the registration too, accounting for
   144 B on this two-timeout shape rather than 64 B. The 360 B → 392 B timeout-only figure comes
-  from an ad-hoc run that was not committed — treat it as indicative until a
-  `TimeoutAllocationBenchmarks` exists (future-plans #5).
+  from an ad-hoc run that was not committed; `TimeoutAllocationBenchmarks` (future-plans #5) has
+  since confirmed the 392 B.
 - **393 ns → 476 ns is mostly not that change.** Re-measuring the unmodified code on this machine
   today gives 431 ns, not 393 ns, so roughly half the apparent slowdown is run-to-run drift in the
   `ShortRun` configuration rather than the fix. Treat cross-run wall-clock deltas under `ShortRun`
@@ -58,44 +59,39 @@ worth separating them:
 through a real `IHttpClientFactory` graph with an in-memory primary handler, so no socket is
 touched and what remains is pipeline plus per-request bookkeeping.
 
-Unlike the other tables on this page, this one is a **full run** (BenchmarkDotNet default job —
-full pilot/warmup/actual stages), not the `ShortRun` used above. To reproduce:
+This table is a `MediumRun` (`--job medium`: 2 launches × 15 iterations after 10 warmups), not a
+`ShortRun`. To reproduce:
 
 ```bash
-dotnet run -c Release --project benchmarks/Resilion.Benchmarks -- --filter '*HttpResilience*'
+dotnet run -c Release -f net8.0 --project benchmarks/Resilion.Benchmarks -- --filter '*HttpResilience*' --job medium
 ```
 
-Drop `-- --filter ...` to run the entire suite. At three iterations (`--job short`) the error bars
-were ±25% and could not separate the two libraries; here the relative error ranges from **0.37% to
-1.50%** per row (widest on Polly's retry arm), which is what makes the differences below separable
-at all.
+At three iterations (`--job short`) the error bars were ±25% and could not separate the two
+libraries; here the relative error ranges from **0.36% to 2.09%** per row (widest on Resilion's
+happy path), which is what makes the differences below separable at all.
 
 | Benchmark | Mean | Allocated |
 |-----------|-----:|----------:|
-| Bare `HttpClient` (no resilience) | 287 ns ± 1 | 960 B |
-| Resilion — standard handler, happy path | 1,102 ns ± 4 | 2,624 B |
-| Polly — standard handler, happy path | 1,127 ns ± 8 | 1,224 B |
-| Resilion — standard handler, one retry | 1,552 ns ± 7 | 3,288 B |
-| Polly — standard handler, one retry | 1,735 ns ± 26 | 1,576 B |
+| Bare `HttpClient` (no resilience) | 222 ns | 800 B |
+| Resilion — standard handler, happy path | 1,044 ns | 1,832 B |
+| Polly — standard handler, happy path | 1,160 ns | 1,224 B |
+| Resilion — standard handler, one retry | 1,499 ns | 2,376 B |
+| Polly — standard handler, one retry | 1,750 ns | 1,576 B |
 
-**Time:** Resilion is 2.3% faster on the happy path and 10.6% faster when a retry fires. Both
-differences are real — the confidence intervals do not overlap — and both are irrelevant in
-practice: the whole handler costs ~815 ns on a call that in production does 1–100 ms of I/O.
+Re-measured 2026-11-30, `--job medium`, after future-plans #4 and #73.
 
-**Allocation:** the number worth looking at. Resilion allocates 2.1× Polly's total, but the
-*marginal* cost of the resilience layer is the sharper figure: over the 960 B a bare client already
-allocates, Resilion's handler adds **1,664 B against Polly's 264 B — 6.3×**. A faint Gen1 collection
-appears on Resilion's retry arm and none on Polly's.
+**Time:** Resilion is 10% faster on the happy path and 14% faster when a retry fires — real, and
+irrelevant in practice beside 1–100 ms of production I/O.
 
-That comes from the per-strategy closures of [future-plans.md](../../docs/future-plans.md) item #4
-— five strategies, one closure each, per call — plus one attempt-tracker per request, which is what
-disposes discarded responses.
+**Allocation:** over the 800 B a bare client already allocates, Resilion's handler adds 1,032 B
+against Polly's 424 B — 2.4×, down from 6.3× in the first measurement once the strategy chain
+stopped allocating per strategy (#4). What remains is per request: the wrapper around the send
+delegate, the context's request bookkeeping, and the attempt tracker that disposes discarded
+responses.
 
-**What this does not measure, and it matters:** there is no I/O and no concurrency here. Item #4's
-decision rule calls for a benchmark with ~1 ms of simulated per-call latency, measuring Gen0
-collections per 10,000 operations, and that benchmark has not been written. Until it is, this table
-says Resilion allocates substantially more per HTTP call and says nothing about whether that costs
-a real service anything.
+**This is the zero-latency case, and it flatters Polly.** Real calls suspend; once they do, async
+state machines dominate and Resilion allocates *less* than Polly — see
+[Under realistic latency](#under-realistic-latency-and-concurrently-future-plans-4).
 
 Both arms were equalised deliberately, and the comparison is worthless without this:
 
@@ -176,6 +172,126 @@ omitted from the table: at ~87 µs they measure exception throwing, and they did
 
 Full output: [`Resilion.Benchmarks.RetryLoopBenchmarks-report-github.md`](Resilion.Benchmarks.RetryLoopBenchmarks-report-github.md)
 (the current-code run).
+
+## Under realistic latency, and concurrently (future-plans #4)
+
+The handler comparison above answers from memory, so every call completes synchronously. Real
+calls do not. `HttpLatencyBenchmarks` gives each call ~1 ms of simulated backend latency and runs
+it one at a time and 64 in flight, against the same pipeline shapes (`--job medium`, net8.0):
+
+| Benchmark | Mean | vs bare client | Gen0 / 1k ops | Gen1 / 1k ops | Allocated |
+|-----------|-----:|---------------:|--------------:|--------------:|----------:|
+| Bare client, sequential | 1,189 μs | 1.00 | – | – | 1.34 KB |
+| Resilion standard handler, sequential | 1,204 μs | 1.01 | – | – | 3.98 KB |
+| Polly standard handler, sequential | 1,206 μs | 1.01 | – | – | 4.81 KB |
+| Bare client, 64 in flight | 19.5 μs/op | 1.00 | 0.15 | – | 1.31 KB |
+| Resilion standard handler, 64 in flight | 21.3 μs/op | 1.09 | 0.46 | 0.12 | 3.94 KB |
+| Polly standard handler, 64 in flight | 23.3 μs/op | 1.19 | 0.64 | 0.21 | 5.37 KB |
+
+Each workload has its own baseline: a 64-in-flight row's ratio is against the bare client at 64 in
+flight, not against the sequential one.
+
+(After #4. Before it, Resilion allocated 4.34 KB with Gen0 0.52 at 64 in flight. Gen1 has read
+between 0.09 and 0.12 across runs on both sides of #4, so it is not a measured difference.)
+
+The zero-latency picture inverts. Once calls genuinely suspend, async state machines are boxed on
+both sides, and Polly allocates *more* than Resilion — 5.37 KB against 3.94 KB per call in
+flight, with more Gen0 and Gen1 collections. Resilion's per-strategy closures (gone since #4) were
+never what dominated a suspended call. With 64 calls in flight both libraries show Gen1
+promotions the bare client does not: per-request state that is alive across a collection, which
+any in-flight async work has.
+
+## Pre-composed chain (future-plans #4)
+
+Before and after the strategy chain stopped allocating a closure per strategy per call. Same
+machine (the one at the top of this page; .NET 8.0.11, BenchmarkDotNet 0.14.0), back to back, the
+same command for both:
+
+```bash
+dotnet run -c Release -f net8.0 --project benchmarks/Resilion.Benchmarks -- --job medium --filter \
+  '*PipelineOverheadBenchmarks*' '*HttpResilienceHandlerBenchmarks*' \
+  '*RetryLoopBenchmarks.*HappyPath*' '*RetryLoopBenchmarks.Typed_*' '*HttpLatencyBenchmarks*'
+```
+
+**Before** ran on a copy of the tree immediately before the change, on top of `a217d9f`; **after**
+on the tree committed as `ff0e2e5`, with the full test suite passing. Both reports, with every
+statistic BenchmarkDotNet records, are in [`precomposed-chain/`](precomposed-chain/). They predate
+`HttpLatencyBenchmarks`' per-workload baselines, so their 64-in-flight ratio column is against the
+sequential bare client; the means and allocations are unaffected.
+
+| Benchmark | Before | After |
+|-----------|-------:|------:|
+| Standard HTTP handler, happy path | 1,063 ns / 2,240 B | 1,044 ns / **1,832 B** |
+| Standard HTTP handler, one retry | 1,604 ns / 2,952 B | **1,499 ns / 2,376 B** |
+| Typed retry, async happy path | 125 ns / 192 B | 123 ns / **96 B** |
+| Typed retry, sync happy path | 58 ns / 192 B | **51 ns / 96 B** |
+| Typed retry, sync, two retries | 93 ns / 216 B | **82 ns / 120 B** |
+| Untyped retry (pipeline overhead), async | 129 ns / 192 B | 126 ns / **120 B** |
+| Untyped composite (Timeout+Retry+CB+Timeout) | **477 ns** / 1,120 B | 498 ns / **832 B** |
+| HTTP, 64 in flight | 4.34 KB, Gen0 0.52 | **3.94 KB, Gen0 0.46** |
+
+Every shape allocates less; typed pipelines — the HTTP handlers among them — are also faster. **One
+regression, kept and stated:** the untyped composite is ~4% (21 ns) slower, with non-overlapping
+intervals. An untyped pipeline serves any result type, so each component checks the type of its
+cached delegate on every call, and for a reference-type result that check runs through shared
+generic code. It is the price of a pipeline that is not bound to one result type; a typed pipeline
+does not pay it.
+
+## Timeout allocation (future-plans #5)
+
+`TimeoutAllocationBenchmarks`, `--job medium`, net8.0:
+
+| Benchmark | Mean | Allocated |
+|-----------|-----:|----------:|
+| Empty pipeline | 88 ns | 96 B |
+| Timeout, happy path (never fires) | 187 ns | 392 B |
+| Timeout fires | 1.36 ms | 2,213 B |
+| `CancellationTokenSource` + `ITimer` alone | 42 ns | 168 B |
+
+The CTS + timer pair is **43%** of a timeout-only pipeline's bytes on the happy path (168 of 392).
+
+## Lock primitive (future-plans #54 — rejected)
+
+`LockPrimitiveBenchmarks` compares `lock(object)` with .NET 9's `System.Threading.Lock` on a
+standalone copy of `SlidingWindow.RecordAndGetRatio`, 64,000 operations split across 1–64
+persistent threads (`--job medium`, net9.0; run with
+`BenchNet9=true dotnet run -c Release -f net9.0 --project benchmarks/Resilion.Benchmarks -- --filter '*LockPrimitiveBenchmarks*' --job medium`):
+
+| Threads | `lock(object)` | `System.Threading.Lock` | Ratio |
+|--------:|---------------:|------------------------:|------:|
+| 1 | 16.35 ± 0.16 ns | 14.39 ± 0.08 ns | 0.88 |
+| 4 | 23.48 ± 0.37 ns | 24.21 ± 0.29 ns | 1.03 |
+| 16 | 29.28 ± 0.16 ns | 29.77 ± 0.57 ns | 1.02 |
+| 64 | 45.23 ± 1.78 ns | 44.27 ± 0.43 ns | 0.98 |
+
+The gate agreed before measuring required >= 5% faster at 16+ threads with non-overlapping
+intervals, and no more than 2% slower at 1 and 4. It fails both: no contended win at all, and a
+3% loss at 4 threads with non-overlapping intervals, which was a veto on its own. The only win is
+uncontended. Multi-targeting net9.0 for this is not worth its CI and packaging cost.
+
+## Circuit breaker under contention
+
+`CircuitBreakerContentionBenchmarks` — the Closed-state lock under concurrent callers, end to
+end, with failures as results rather than exceptions so the lock is visible (`--job medium`,
+net8.0, 192 B/op throughout):
+
+| Concurrent callers | Mean per call |
+|-------------------:|--------------:|
+| 1 | 72 ns |
+| 4 | 147 ns |
+| 16 | 276 ns |
+| 64 | 310 ns |
+
+The first contention coverage in the suite: every other benchmark is single-threaded. Per-call
+cost grows ~4× from 1 to 16 callers and then flattens.
+
+## Benchmark CI
+
+`.github/workflows/benchmarks.yml` benchmarks a base commit and the head commit back to back on
+the same runner and compares them: a benchmark is flagged when its mean regresses > 10% and falls
+outside the base's ±2·SE, or its bytes/op grow from 0 or by > 15%. It runs on manual dispatch and
+nightly against master, writes to the job summary, and never fails the build — see future-plans
+#48 for why it starts that cautiously.
 
 ## Circuit breaker under load
 

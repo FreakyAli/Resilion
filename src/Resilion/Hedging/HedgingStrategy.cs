@@ -8,6 +8,23 @@ namespace Resilion;
 /// </summary>
 internal sealed class HedgingStrategy<TResult> : Strategy<TResult>
 {
+    /// <summary>
+    /// Sequential hedging — one attempt at a time, the next only after the previous finished —
+    /// never overlaps: a single attempt, or an infinite delay with no generator. Parallel and
+    /// latency modes, and any generator (which can choose a finite delay per attempt), may.
+    /// </summary>
+    internal override bool MayInvokeCallbackConcurrently
+        => _options.MaxHedgedAttempts > 1
+            && (_options.HedgingDelayGenerator is not null
+                || _options.HedgingDelay != System.Threading.Timeout.InfiniteTimeSpan);
+
+    /// <summary>
+    /// Hedging invokes its callback with per-attempt contexts, which it prepares itself and on
+    /// which it copies <see cref="ResilienceContext.ChainTerminal"/> — so it is safe for the
+    /// pre-composed chain.
+    /// </summary>
+    internal override bool PassesContextThrough => true;
+
     private readonly HedgingStrategyOptions<TResult> _options;
     private readonly TimeProvider _timeProvider;
 
@@ -184,6 +201,7 @@ internal sealed class HedgingStrategy<TResult> : Strategy<TResult>
             attemptContext.OperationKey = context.OperationKey;
             attemptContext.PipelineName = context.PipelineName;
             attemptContext.ContinueOnCapturedContext = context.ContinueOnCapturedContext;
+            attemptContext.ChainTerminal = context.ChainTerminal;
             attemptContext.Properties.CopyFrom(context.Properties);
             try
             {
@@ -295,15 +313,21 @@ internal sealed class HedgingStrategy<TResult> : Strategy<TResult>
             }
         }
 
-        // Default: re-execute the original callback.
+        // Default: re-execute the original callback, on a copy of the context taken NOW, on the
+        // strategy's own thread. The attempt starts later on the pool, and reading the parent
+        // from there would race an OnHedging handler writing its Properties — or, if the attempt
+        // only starts after the strategy returned (the cleanup wait is bounded), read a parent
+        // already back in the pool and reused by another execution, ChainTerminal included. An
+        // attempt that never starts never returns its copy; the pool just allocates another.
+        var attemptContext = ResilienceContextPool.Shared.Rent();
+        attemptContext.OperationKey = context.OperationKey;
+        attemptContext.PipelineName = context.PipelineName;
+        attemptContext.ContinueOnCapturedContext = context.ContinueOnCapturedContext;
+        attemptContext.ChainTerminal = context.ChainTerminal;
+        attemptContext.Properties.CopyFrom(context.Properties);
         return async ct =>
         {
-            // Create a lightweight context copy with the per-attempt token.
-            var attemptContext = ResilienceContextPool.Shared.Rent(ct);
-            attemptContext.OperationKey = context.OperationKey;
-            attemptContext.PipelineName = context.PipelineName;
-            attemptContext.ContinueOnCapturedContext = context.ContinueOnCapturedContext;
-            attemptContext.Properties.CopyFrom(context.Properties);
+            attemptContext.CancellationToken = ct;
             try
             {
                 return await callback(attemptContext).ConfigureAwait(false);

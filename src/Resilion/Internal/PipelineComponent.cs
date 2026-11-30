@@ -20,6 +20,56 @@ internal abstract class PipelineComponent : IDisposable, IAsyncDisposable
         Func<ResilienceContext, Outcome<TResult>> callback,
         ResilienceContext context);
 
+    /// <summary>
+    /// Pre-composed execution (future-plans #4): like <see cref="ExecuteAsync{TResult}"/>, but the
+    /// terminal callback is read from <see cref="ResilienceContext.ChainTerminal"/> instead of being
+    /// passed — and captured — down the chain, so a component allocates no closure per call.
+    /// </summary>
+    internal abstract ValueTask<Outcome<TResult>> ExecuteChainAsync<TResult>(ResilienceContext context);
+
+    /// <summary>The synchronous counterpart of <see cref="ExecuteChainAsync{TResult}"/>.</summary>
+    internal abstract Outcome<TResult> ExecuteChain<TResult>(ResilienceContext context);
+
+    /// <summary>
+    /// The entry point every pipeline execute method uses. Runs the pre-composed chain when it
+    /// owns the context's terminal slot, and the closure-based chain when it does not — that is,
+    /// when it is nested inside another execution on the same context.
+    /// </summary>
+    internal static ValueTask<Outcome<TResult>> RunAsync<TResult>(
+        PipelineComponent component,
+        Func<ResilienceContext, ValueTask<Outcome<TResult>>> terminal,
+        ResilienceContext context)
+    {
+        if (context.ChainTerminal is not null)
+        {
+            return component.ExecuteAsync(terminal, context);
+        }
+
+        context.ChainTerminal = terminal;
+        return component.ExecuteChainAsync<TResult>(context);
+    }
+
+    /// <inheritdoc cref="RunAsync{TResult}"/>
+    internal static Outcome<TResult> Run<TResult>(
+        PipelineComponent component,
+        Func<ResilienceContext, Outcome<TResult>> terminal,
+        ResilienceContext context)
+    {
+        if (context.ChainTerminal is not null)
+        {
+            return component.Execute(terminal, context);
+        }
+
+        context.ChainTerminal = terminal;
+        return component.ExecuteChain<TResult>(context);
+    }
+
+    /// <summary>
+    /// Whether any strategy in this chain may invoke the callback while an earlier invocation is
+    /// still running. False for the empty terminal component.
+    /// </summary>
+    internal virtual bool MayRunAttemptsConcurrently => false;
+
     public virtual void Dispose()
     {
     }
@@ -46,6 +96,12 @@ internal abstract class PipelineComponent : IDisposable, IAsyncDisposable
             Func<ResilienceContext, Outcome<TResult>> callback,
             ResilienceContext context)
             => callback(context);
+
+        internal override ValueTask<Outcome<TResult>> ExecuteChainAsync<TResult>(ResilienceContext context)
+            => ((Func<ResilienceContext, ValueTask<Outcome<TResult>>>)context.ChainTerminal!)(context);
+
+        internal override Outcome<TResult> ExecuteChain<TResult>(ResilienceContext context)
+            => ((Func<ResilienceContext, Outcome<TResult>>)context.ChainTerminal!)(context);
     }
 }
 
@@ -61,6 +117,67 @@ internal sealed class StrategyComponent : PipelineComponent
     {
         _strategy = strategy;
         _next = next;
+    }
+
+    internal override bool MayRunAttemptsConcurrently
+        => _strategy.MayInvokeCallbackConcurrently || _next.MayRunAttemptsConcurrently;
+
+    // The cached "next" delegates. The strategy is non-generic, so one component serves every
+    // result type; each slot holds the delegate for the result type used last. A pipeline
+    // executed with one result type — every typed pipeline, most untyped ones — creates each
+    // exactly once. Alternating types re-create it, which costs what every call used to cost.
+    // Races are benign: two threads may each build one, and either is correct.
+    private object? _nextAsync;
+    private object? _nextSync;
+
+    private Func<ResilienceContext, ValueTask<Outcome<TResult>>> NextAsync<TResult>()
+    {
+        if (_nextAsync is Func<ResilienceContext, ValueTask<Outcome<TResult>>> cached)
+        {
+            return cached;
+        }
+
+        var next = _next;
+        Func<ResilienceContext, ValueTask<Outcome<TResult>>> created = ctx => next.ExecuteChainAsync<TResult>(ctx);
+        _nextAsync = created;
+        return created;
+    }
+
+    private Func<ResilienceContext, Outcome<TResult>> NextSync<TResult>()
+    {
+        if (_nextSync is Func<ResilienceContext, Outcome<TResult>> cached)
+        {
+            return cached;
+        }
+
+        var next = _next;
+        Func<ResilienceContext, Outcome<TResult>> created = ctx => next.ExecuteChain<TResult>(ctx);
+        _nextSync = created;
+        return created;
+    }
+
+    internal override ValueTask<Outcome<TResult>> ExecuteChainAsync<TResult>(ResilienceContext context)
+    {
+        if (_strategy.PassesContextThrough)
+        {
+            return _strategy.ExecuteAsync(NextAsync<TResult>(), context);
+        }
+
+        // A custom strategy may hand "next" a different context, which would not carry the
+        // terminal — so it gets a closure, and everything after it runs the closure-based chain.
+        var terminal = (Func<ResilienceContext, ValueTask<Outcome<TResult>>>)context.ChainTerminal!;
+        return ExecuteAsync(terminal, context);
+    }
+
+    internal override Outcome<TResult> ExecuteChain<TResult>(ResilienceContext context)
+    {
+        if (_strategy.PassesContextThrough)
+        {
+            return _strategy.Execute(NextSync<TResult>(), context);
+        }
+
+        var terminal = (Func<ResilienceContext, Outcome<TResult>>)context.ChainTerminal!;
+        return Execute(terminal, context);
     }
 
     internal override ValueTask<Outcome<TResult>> ExecuteAsync<TResult>(
@@ -114,10 +231,56 @@ internal sealed class TypedStrategyComponent<TStrategyResult> : PipelineComponen
     private readonly Strategy<TStrategyResult> _strategy;
     private readonly PipelineComponent _next;
 
+    // Pre-composed "next" delegates: the result type is fixed, so each is built once, here.
+    private readonly Func<ResilienceContext, ValueTask<Outcome<TStrategyResult>>> _nextAsync;
+    private readonly Func<ResilienceContext, Outcome<TStrategyResult>> _nextSync;
+
     internal TypedStrategyComponent(Strategy<TStrategyResult> strategy, PipelineComponent next)
     {
         _strategy = strategy;
         _next = next;
+        _nextAsync = ctx => next.ExecuteChainAsync<TStrategyResult>(ctx);
+        _nextSync = ctx => next.ExecuteChain<TStrategyResult>(ctx);
+    }
+
+    internal override bool MayRunAttemptsConcurrently
+        => _strategy.MayInvokeCallbackConcurrently || _next.MayRunAttemptsConcurrently;
+
+    internal override ValueTask<Outcome<TResult>> ExecuteChainAsync<TResult>(ResilienceContext context)
+    {
+        if (typeof(TResult) != typeof(TStrategyResult))
+        {
+            throw TypeMismatch(typeof(TResult));
+        }
+
+        if (!_strategy.PassesContextThrough)
+        {
+            // See StrategyComponent: a custom strategy gets the closure-based chain.
+            return ExecuteAsync((Func<ResilienceContext, ValueTask<Outcome<TResult>>>)context.ChainTerminal!, context);
+        }
+
+        var task = _strategy.ExecuteAsync(_nextAsync, context);
+        return System.Runtime.CompilerServices.Unsafe.As<
+            ValueTask<Outcome<TStrategyResult>>,
+            ValueTask<Outcome<TResult>>>(ref task);
+    }
+
+    internal override Outcome<TResult> ExecuteChain<TResult>(ResilienceContext context)
+    {
+        if (typeof(TResult) != typeof(TStrategyResult))
+        {
+            throw TypeMismatch(typeof(TResult));
+        }
+
+        if (!_strategy.PassesContextThrough)
+        {
+            return Execute((Func<ResilienceContext, Outcome<TResult>>)context.ChainTerminal!, context);
+        }
+
+        var result = _strategy.Execute(_nextSync, context);
+        return System.Runtime.CompilerServices.Unsafe.As<
+            Outcome<TStrategyResult>,
+            Outcome<TResult>>(ref result);
     }
 
     internal override ValueTask<Outcome<TResult>> ExecuteAsync<TResult>(

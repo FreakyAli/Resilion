@@ -12,7 +12,7 @@ namespace Resilion;
 /// </para>
 /// <para>
 /// The pipeline's <c>ExecuteAsync</c> methods handle context pooling automatically.
-/// Only use the pool directly when calling <c>ExecuteOutcomeAsync</c> with a custom context.
+/// Only use the pool directly when calling <c>ExecuteOutcome</c> or <c>ExecuteOutcomeAsync</c> with a custom context.
 /// </para>
 /// </remarks>
 public sealed class ResilienceContext
@@ -67,6 +67,21 @@ public sealed class ResilienceContext
     internal bool IsSynchronous { get; set; }
 
     /// <summary>
+    /// The terminal callback of the execution currently running on this context, read by the
+    /// pre-composed component chain instead of being captured in a closure per component per call
+    /// (future-plans #4).
+    /// </summary>
+    /// <remarks>
+    /// The invariant that keeps this correct: <strong>only a pipeline entry point writes it</strong>,
+    /// once per execution, and only when it was <see langword="null"/>. Components never write it,
+    /// so every strategy that re-invokes its "next" delegate — a retry, say — reads the same
+    /// terminal every time. An entry point that finds it already set is nested inside another
+    /// execution on the same context and runs the closure-based chain instead, leaving it alone.
+    /// Hedging copies it onto its per-attempt contexts. Cleared by <see cref="Reset"/>.
+    /// </remarks>
+    internal object? ChainTerminal { get; set; }
+
+    /// <summary>
     /// Resets this context to its initial state so it can be returned to the pool.
     /// </summary>
     internal void Reset()
@@ -76,6 +91,7 @@ public sealed class ResilienceContext
         PipelineName = null;
         ContinueOnCapturedContext = false;
         IsSynchronous = false;
+        ChainTerminal = null;
         Properties.Clear();
     }
 }

@@ -10,11 +10,11 @@ Job=MediumRun  IterationCount=15  LaunchCount=2
 WarmupCount=10  
 
 ```
-| Method                  | Mean      | Error    | StdDev    | Ratio | RatioSD | Gen0   | Allocated | Alloc Ratio |
-|------------------------ |----------:|---------:|----------:|------:|--------:|-------:|----------:|------------:|
-| Untyped_Async_HappyPath | 129.66 ns | 1.062 ns |  1.489 ns |  1.00 |    0.02 | 0.0229 |     192 B |        1.00 |
-| Untyped_Sync_HappyPath  |  61.21 ns | 1.575 ns |  2.259 ns |  0.47 |    0.02 | 0.0229 |     192 B |        1.00 |
-| Typed_Async_HappyPath   | 125.71 ns | 0.893 ns |  1.309 ns |  0.97 |    0.01 | 0.0229 |     192 B |        1.00 |
-| Typed_Sync_HappyPath    |  59.33 ns | 1.174 ns |  1.721 ns |  0.46 |    0.01 | 0.0229 |     192 B |        1.00 |
-| Typed_Async_TwoRetries  | 253.05 ns | 2.360 ns |  3.230 ns |  1.95 |    0.03 | 0.0257 |     216 B |        1.12 |
-| Typed_Sync_TwoRetries   | 100.20 ns | 7.433 ns | 11.126 ns |  0.77 |    0.08 | 0.0257 |     216 B |        1.12 |
+| Method                  | Mean      | Error    | StdDev   | Ratio | RatioSD | Gen0   | Allocated | Alloc Ratio |
+|------------------------ |----------:|---------:|---------:|------:|--------:|-------:|----------:|------------:|
+| Untyped_Async_HappyPath | 128.05 ns | 0.658 ns | 0.944 ns |  1.00 |    0.01 | 0.0143 |     120 B |        1.00 |
+| Untyped_Sync_HappyPath  |  58.10 ns | 0.724 ns | 1.061 ns |  0.45 |    0.01 | 0.0143 |     120 B |        1.00 |
+| Typed_Async_HappyPath   | 122.66 ns | 0.773 ns | 1.133 ns |  0.96 |    0.01 | 0.0114 |      96 B |        0.80 |
+| Typed_Sync_HappyPath    |  50.73 ns | 0.998 ns | 1.366 ns |  0.40 |    0.01 | 0.0114 |      96 B |        0.80 |
+| Typed_Async_TwoRetries  | 235.55 ns | 1.144 ns | 1.566 ns |  1.84 |    0.02 | 0.0143 |     120 B |        1.00 |
+| Typed_Sync_TwoRetries   |  82.08 ns | 0.551 ns | 0.772 ns |  0.64 |    0.01 | 0.0143 |     120 B |        1.00 |

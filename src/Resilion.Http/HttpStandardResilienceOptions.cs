@@ -4,7 +4,8 @@ using Resilion.RateLimiting;
 namespace Resilion.Http;
 
 /// <summary>
-/// Options for <c>AddStandardResilienceHandler</c>.
+/// Options for <c>AddStandardResilienceHandler</c> and
+/// <see cref="HttpPipelineBuilderExtensions.AddStandardResilienceStrategies(PipelineBuilder{HttpResponseMessage}, Action{HttpStandardResilienceOptions})"/>.
 /// </summary>
 /// <remarks>
 /// The resulting pipeline, outermost first, is
@@ -33,6 +34,12 @@ public sealed class HttpStandardResilienceOptions
     /// Seeded from the container's <see cref="System.TimeProvider"/> if one is registered, so
     /// injecting a <c>FakeTimeProvider</c> is enough to control timing in tests. Setting this
     /// explicitly wins over the container.
+    /// <para>
+    /// With <c>AddStandardResilienceStrategies</c> it is seeded from the builder's
+    /// <see cref="PipelineBuilderBase.TimeProvider"/> — which <c>AddResilienceHandler</c> seeds
+    /// from the container — and applies to the standard strategies only, not to strategies
+    /// composed around them.
+    /// </para>
     /// </remarks>
     public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
 
@@ -98,6 +105,13 @@ public sealed class HttpStandardResilienceOptions
     /// Gets or sets whether each attempt sends the caller's request or an independent clone.
     /// Defaults to <see cref="HttpRequestReplay.ReuseRequest"/>.
     /// </summary>
+    /// <remarks>
+    /// Read by <c>AddStandardResilienceHandler</c> only. With
+    /// <c>AddStandardResilienceStrategies</c> inside <c>AddResilienceHandler</c>, the handler's
+    /// <c>requestReplay</c> argument decides, so this is seeded from it and changing it throws
+    /// <see cref="InvalidOperationException"/> rather than being silently ignored. A pipeline built
+    /// outside any HTTP handler has no request to replay and ignores it.
+    /// </remarks>
     public HttpRequestReplay RequestReplay { get; set; } = HttpRequestReplay.ReuseRequest;
 
     /// <summary>Validates the options, throwing if they cannot produce a sensible pipeline.</summary>

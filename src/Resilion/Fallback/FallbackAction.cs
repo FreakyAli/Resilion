@@ -11,13 +11,15 @@ namespace Resilion;
 /// FallbackAction = "default"
 ///
 /// // Sync factory — compute from the failure. A bare lambda does not convert to a struct
-/// // (CS1660), so the factory must be a typed delegate.
-/// Func&lt;FallbackContext&lt;string&gt;, string&gt; compute = ctx => ComputeDefault(ctx.Exception);
-/// FallbackAction = compute
+/// // (CS1660), so go through From, whose parameter is a delegate.
+/// FallbackAction = FallbackAction&lt;string&gt;.From(ctx => ComputeDefault(ctx.Exception))
 ///
 /// // Async factory — call a cache or secondary service
-/// Func&lt;FallbackContext&lt;string&gt;, ValueTask&lt;string&gt;&gt; fromCache = async ctx => await cache.GetAsync("fallback-key");
-/// FallbackAction = fromCache
+/// FallbackAction = FallbackAction&lt;string&gt;.FromAsync(async ctx => await cache.GetAsync("fallback-key"))
+///
+/// // A typed delegate variable still converts implicitly, as before.
+/// Func&lt;FallbackContext&lt;string&gt;, string&gt; compute = ctx => "default";
+/// FallbackAction = compute
 /// </code>
 /// </example>
 public readonly struct FallbackAction<TResult>
@@ -73,6 +75,38 @@ public readonly struct FallbackAction<TResult>
             FallbackKind.Sync => _syncFactory!(context),
             _ => throw new InvalidOperationException("FallbackAction has not been configured."),
         };
+    }
+
+    /// <summary>
+    /// Creates a fallback action from a synchronous factory, accepting a bare lambda.
+    /// </summary>
+    /// <param name="factory">Computes the fallback result from the failure.</param>
+    /// <returns>The fallback action.</returns>
+    /// <remarks>
+    /// Exists because a lambda cannot convert to a struct (<c>CS1660</c>): assigning
+    /// <c>FallbackAction = ctx =&gt; …</c> directly does not compile, but
+    /// <c>FallbackAction = FallbackAction&lt;string&gt;.From(ctx =&gt; …)</c> does, since the
+    /// lambda's target is now this method's delegate parameter.
+    /// </remarks>
+    public static FallbackAction<TResult> From(Func<FallbackContext<TResult>, TResult> factory)
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        return new(default, factory, null, FallbackKind.Sync);
+    }
+
+    /// <summary>
+    /// Creates a fallback action from an asynchronous factory, accepting a bare lambda.
+    /// </summary>
+    /// <param name="factory">Computes the fallback result from the failure.</param>
+    /// <returns>The fallback action.</returns>
+    /// <remarks>
+    /// A separate name from <see cref="From"/> so an <c>async</c> lambda can never be ambiguous
+    /// between the two. See <see cref="From"/> for why these exist.
+    /// </remarks>
+    public static FallbackAction<TResult> FromAsync(Func<FallbackContext<TResult>, ValueTask<TResult>> factory)
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        return new(default, null, factory, FallbackKind.Async);
     }
 
     /// <summary>

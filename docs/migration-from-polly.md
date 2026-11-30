@@ -18,7 +18,7 @@ fastest path if you already know Polly.
 | `ResiliencePipelineRegistry<TKey>` | `ResiliencePipelineRegistry<TKey>` (same name) | Resilion additionally exposes `IPipelineProvider<TKey>` — a read-only view for consumers that only retrieve pipelines, never register them. |
 | `Microsoft.Extensions.Http.Resilience` | `Resilion.Http` | `AddStandardResilienceHandler()`, `AddStandardHedgingHandler()` and `AddResilienceHandler(key, ...)` on `IHttpClientBuilder`, under the same names. See [HTTP](#http-migrating-from-microsoftextensionshttpresilience) below. |
 | `AddResilienceEnricher()` | *(not yet available)* | See "Not yet available" below. |
-| Sync via `.Execute(...)` (sync-over-async under the hood for some strategies) | `Execute(...)` (true sync — `Thread.Sleep`/`WaitHandle`, no `Task` wrapping) | See `docs/architecture.md`'s "Sync vs async" section. |
+| Sync via `.Execute(...)` (sync-over-async under the hood for some strategies) | `Execute(...)` (true sync — a blocking wait driven by `TimeProvider`, no `Task` wrapping) | See `docs/architecture.md`'s "Sync vs async" section. |
 
 ## Before/after: the five most common patterns
 
@@ -151,7 +151,7 @@ var pipeline = Pipeline.Create<HttpResponseMessage>(b => b.AddFallback(
 
   Both libraries behave identically here since 1.0.
 - **`FallbackAction<T>` implicit conversion** — a constant, a sync factory (`Func<Outcome<T>, T>`), or an async factory (`Func<Outcome<T>, ValueTask<T>>`) all convert implicitly. Pick whichever shape your fallback logic naturally has.
-- **True sync execution, not sync-over-async.** Resilion's `Execute()` path uses real synchronous primitives (`Thread.Sleep`, `WaitHandle`) rather than blocking on an async path. This matters for ASP.NET Framework, WinForms/WPF, and any code that can't safely use `.GetAwaiter().GetResult()`.
+- **True sync execution, not sync-over-async.** Resilion's `Execute()` path uses real synchronous primitives (a cancellation-aware blocking wait) rather than blocking on an async path. This matters for ASP.NET Framework, WinForms/WPF, and any code that can't safely use `.GetAwaiter().GetResult()`.
 - **`Pipeline.Create()` static factory** vs. `new ResiliencePipelineBuilder().Build()` — a small ergonomic difference, but it's the idiomatic entry point throughout Resilion's docs and samples.
 
 ## HTTP: migrating from `Microsoft.Extensions.Http.Resilience`
@@ -218,8 +218,10 @@ Set `ShouldHandle` explicitly to override that — including to handle exception
 - **`Retry-After` is honoured, like Polly's.** The standard handler waits as long as a retried
   response's `Retry-After` header asks, without jitter, falling back to exponential backoff when
   there is none. Opt out with `DelayGenerator = _ => null`. See [http.md](http.md#retry-after).
-- **Synchronous `HttpClient.Send` throws `NotSupportedException`.** Polly's handler supports it.
-  Silently bypassing the pipeline would be worse than failing, so Resilion fails.
+- **Synchronous `HttpClient.Send` works, except on the hedging handler.** The standard handler and
+  custom pipelines run the full pipeline synchronously. `AddStandardHedgingHandler` throws
+  `NotSupportedException` from `Send` unless hedging is sequential, because synchronous hedging
+  cannot overlap attempts. See [http.md](http.md#synchronous-send).
 - **No per-endpoint hedging routing.** Polly's `AddStandardHedgingHandler()` returns a builder that
   can route attempts to different authorities. Every Resilion hedged attempt targets the same URI,
   and the hedging handler always clones the request, so it always buffers the body.
@@ -240,7 +242,7 @@ on one of these today, Polly remains the better fit until Resilion catches up:
 |---------|--------|
 | Dedicated testing package (`Resilion.Testing`) | Deferred — `CircuitBreakerStateProvider` and a public `Pipeline.Name` shipped instead |
 | `IConfiguration` binding for the HTTP *standard handler's* options | Unscheduled — strategy options bind already ([configuration.md](configuration.md)) |
-| Synchronous `HttpClient.Send` through the pipeline | Unscheduled — needs future-plans.md #66 |
+| Synchronous `HttpClient.Send` on the *hedging* handler (parallel/latency modes) | Not planned — sync hedging cannot overlap attempts |
 | Per-endpoint hedging routing | Unscheduled |
 | Telemetry enrichment (`MeteringEnricher`, raw listeners) | Planned, lower priority |
 

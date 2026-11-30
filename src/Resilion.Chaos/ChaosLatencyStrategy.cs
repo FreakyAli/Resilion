@@ -5,6 +5,12 @@ namespace Resilion.Chaos;
 /// </summary>
 internal sealed class ChaosLatencyStrategy : Strategy
 {
+    /// <inheritdoc/>
+    internal override bool MayInvokeCallbackConcurrently => false;
+
+    /// <inheritdoc/>
+    internal override bool PassesContextThrough => true;
+
     private const string StrategyName = "latency";
 
     private readonly ChaosLatencyStrategyOptions _options;
@@ -49,12 +55,9 @@ internal sealed class ChaosLatencyStrategy : Strategy
                 handler.InvokeSync(new OnChaosLatencyArgs(context, latency));
             }
 
-            // Cancellation-aware sleep, matching the synchronous retry delay. This path does NOT
-            // go through _timeProvider — WaitHandle has no TimeProvider equivalent — so a
-            // FakeTimeProvider cannot drive it. Same limitation as sync retry delays; see
-            // future-plans #9.
-            context.CancellationToken.WaitHandle.WaitOne(latency);
-            context.CancellationToken.ThrowIfCancellationRequested();
+            // Cancellation-aware block measured by _timeProvider, matching the synchronous retry
+            // delay, so a FakeTimeProvider drives this exactly as it drives ExecuteAsync.
+            Resilion.Internal.SyncDelay.Wait(_timeProvider, latency, context.CancellationToken);
         }
 
         return callback(context);

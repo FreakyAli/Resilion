@@ -58,11 +58,11 @@ var pipeline = Pipeline.Create(b => b
 
 ### Sync and Async
 Every built-in strategy has a **real synchronous implementation** on its own execution path —
-`Thread.Sleep` and `WaitHandle`, not `.GetAwaiter().GetResult()` over the async path. This matters
+a cancellation-aware blocking wait, not `.GetAwaiter().GetResult()` over the async path. This matters
 on WinForms/WPF UI threads, ASP.NET Framework, and anywhere blocking on an async call risks
 deadlock.
 
-Four limits, so you can tell whether this covers your case:
+Three limits, so you can tell whether this covers your case:
 
 - An **async** fallback factory or event handler (`OnRetry`, `OnTimeout`, …) is still async work
   run from a sync call, so the sync path has to block on it — sync-over-async. It does **not** hop
@@ -73,11 +73,15 @@ Four limits, so you can tell whether this covers your case:
   on the thread pool.
 - **Sync hedging is sequential-only.** Parallel and latency modes need real concurrency, so
   `Execute` throws for them rather than silently degrading.
-- **Sync delays are not driven by `TimeProvider`** — retry backoff and injected chaos latency
-  alike — so they can't be advanced by `FakeTimeProvider` in tests
-  ([future-plans #9](docs/future-plans.md)).
+  The same rule makes `AddStandardHedgingHandler` refuse `HttpClient.Send` unless hedging is
+  sequential; the standard handler and custom HTTP pipelines support `Send` fully.
+
+Sync delays — retry backoff, injected chaos latency — are measured by the pipeline's
+`TimeProvider` exactly as async ones are, so `FakeTimeProvider` drives sync tests too.
 - A **custom** strategy must override `Execute`; the base implementation throws under a
-  `SynchronizationContext` rather than risking a deadlock on your behalf.
+  `SynchronizationContext` rather than risking a deadlock on your behalf. To call a user's event
+  handler from your `Execute`, use the public `InvokeSync` extension — the same deadlock-safe
+  helper the built-in strategies use ([docs/custom-strategies.md](docs/custom-strategies.md#invoking-a-users-callback)).
 
 ```csharp
 // Synchronous execution
@@ -273,22 +277,19 @@ var pipeline = Pipeline.Create<string>(b => b.AddFallback(
         FallbackAction = "default-value",  // Static value
     }));
 
-// Or with a function. A factory must be a typed delegate: FallbackAction is a struct, so a bare
-// lambda does not convert to it (CS1660; see future-plans #72).
-Func<FallbackContext<string>, string> fromCache = context => GetCachedValue() ?? "default";
+// Or with a function — From for a sync factory, FromAsync for an async one:
 var pipeline = Pipeline.Create<string>(b => b.AddFallback(
     new FallbackStrategyOptions<string>
     {
-        FallbackAction = fromCache,
+        FallbackAction = FallbackAction<string>.From(context => GetCachedValue() ?? "default"),
     }));
 
 // Or async:
-Func<FallbackContext<string>, ValueTask<string>> fromCacheAsync = async context =>
-    await GetCachedValueAsync(context.Context.CancellationToken) ?? "default";
 var pipeline = Pipeline.Create<string>(b => b.AddFallback(
     new FallbackStrategyOptions<string>
     {
-        FallbackAction = fromCacheAsync,
+        FallbackAction = FallbackAction<string>.FromAsync(async context =>
+            await GetCachedValueAsync(context.Context.CancellationToken) ?? "default"),
     }));
 ```
 
@@ -420,6 +421,8 @@ per-attempt timeout, retrying 5xx, 408, 429, `HttpRequestException` and `Timeout
 A `Retry-After` header on a retried response is honoured: the retry waits as long as the server
 asked instead of backing off blindly. `AddStandardHedgingHandler()` swaps retry for hedging, and `AddResilienceHandler(key, …)` takes a
 pipeline you build yourself.
+To extend the standard pipeline — with chaos injection, say — start one with
+`AddStandardResilienceStrategies()` and add to it; it is the same code the standard handler runs.
 
 Discarded responses are disposed for you, so a retry-heavy client does not exhaust its connection
 pool. See [docs/http.md](docs/http.md) for `Retry-After`, request replay, hedging, what to catch,
@@ -479,14 +482,20 @@ Resilion is designed for high-performance, latency-sensitive scenarios:
 
 ### Benchmark summary
 
-Measured on an Apple M4 Pro against Polly.Core 8.5.2, same pipeline shapes both sides ([full results](benchmarks/results/README.md)):
+Measured on an Apple M4 Pro against Polly.Core 8.5.2, same pipeline shapes both sides, BenchmarkDotNet `--job medium` ([full results](benchmarks/results/README.md)):
 
 | Scenario | Resilion | Polly.Core | Notes |
 |----------|---------:|-----------:|-------|
-| Empty pipeline | 70 ns / 96 B | 60 ns / 0 B | Resilion allocates per-strategy closures; Polly's happy path is allocation-free |
-| Single retry (happy path) | 117 ns / 192 B | 169 ns / 0 B | Resilion faster in wall-clock time despite allocating |
-| Composite (Timeout+Retry+CB+Timeout) | 488 ns / 1120 B | 740 ns / 0 B | The realistic multi-strategy shape most apps run |
-| Same pipeline, **sync** execution | 62 ns / 192 B | — | Real sync path — no `Task` machinery. Was 53 ns before the retry loops were merged ([details](benchmarks/results/README.md#retry-loops-future-plans-27)) |
+| Empty pipeline | 79 ns / 96 B | 59 ns / 0 B | The 96 B is the per-call wrapper around your delegate; Polly's happy path is allocation-free |
+| Single retry (happy path) | 126 ns / 120 B | 165 ns / 0 B | Resilion faster in wall-clock time despite allocating |
+| Composite (Timeout+Retry+CB+Timeout) | 498 ns / 832 B | 761 ns / 0 B | The realistic multi-strategy shape most apps run; most of the bytes are the two timeouts' cancellation machinery |
+| Same pipeline, **sync** execution | 56 ns / 120 B | — | Real sync path — no `Task` machinery |
+
+These are zero-latency numbers: every call completes synchronously, which is where per-strategy
+allocation shows most. Under ~1 ms of simulated backend latency the picture reverses — through the
+standard HTTP handlers, Resilion allocates 3.94 KB per in-flight call to Polly's 5.37 KB and is
+faster (21.3 vs 23.3 μs/op at 64 in flight). See
+[benchmarks/results](benchmarks/results/README.md#under-realistic-latency-and-concurrently-future-plans-4).
 
 The composite figure includes the cost of race-free timeout cancellation classification: 32 B per
 timeout strategy, plus a `CancellationToken` registration whenever the token reaching that timeout
@@ -494,9 +503,12 @@ can be cancelled. A timeout nested inside another timeout always sees a cancella
 canonical total-plus-per-attempt shape above pays 144 B more than a version that misclassifies user
 cancellation as a timeout under a race. See [docs/tradeoffs.md](docs/tradeoffs.md).
 
-Resilion is consistently faster wall-clock, at the cost of small per-call allocations from the
-middleware chain's closures (tracked in [future-plans.md](docs/future-plans.md) item #4). If
-your workload does any real I/O per call — the overwhelmingly common case — this difference is
+Resilion is faster wall-clock on the retry and composite shapes; on an empty pipeline Polly is
+faster (59 ns to Resilion's 79 ns). Resilion's remaining happy-path allocation is a fixed per-call
+cost — the wrapper around your delegate, plus what individual strategies need (a timeout's
+cancellation source and timer) — not a cost per strategy: the chain itself is pre-composed and
+allocates nothing per strategy ([docs/architecture.md](docs/architecture.md#per-call-pipeline-overhead-the-pre-composed-chain)).
+If your workload does any real I/O per call — the overwhelmingly common case — this difference is
 unlikely to be your bottleneck; if you're pushing hundreds of thousands of allocation-sensitive
 calls/sec with no I/O, benchmark your own shape before choosing.
 

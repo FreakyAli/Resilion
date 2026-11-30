@@ -48,6 +48,43 @@ public async Task Timeout_Fires_After_Configured_Duration()
 }
 ```
 
+### The synchronous path too
+
+`Execute()` delays — retry backoff, injected chaos latency — use the same `TimeProvider`. The
+difference is that the calling thread is the one blocked, so it cannot advance the clock itself:
+run the call on another thread and advance from the test. Advance in a loop, because the first
+`Advance` can land before the blocked thread has created its timer.
+
+```csharp
+[Fact]
+public void Sync_Retry_Waits_On_The_Fake_Clock()
+{
+    var time = new FakeTimeProvider();
+    var calls = 0;
+    var pipeline = Pipeline.Create(b =>
+    {
+        b.TimeProvider = time;
+        b.AddRetry(new RetryStrategyOptions
+        {
+            MaxRetryAttempts = 1,
+            Delay = RetryDelay.Constant(TimeSpan.FromHours(1)),
+            UseJitter = false,
+        });
+    });
+
+    var thread = new Thread(() => pipeline.Execute(_ =>
+        ++calls == 1 ? throw new InvalidOperationException() : "ok"))
+    { IsBackground = true };                        // never keeps the test host alive
+    thread.Start();
+
+    Assert.False(thread.Join(200));                 // an hour of fake time has not passed
+    var deadline = DateTime.UtcNow.AddSeconds(10);  // bounded, in case the wait ignores the fake clock
+    while (!thread.Join(10) && DateTime.UtcNow < deadline) time.Advance(TimeSpan.FromHours(1));
+    Assert.False(thread.IsAlive, "The retry did not wait on the fake clock.");
+    Assert.Equal(2, calls);
+}
+```
+
 ## Testing retry behavior
 
 ```csharp

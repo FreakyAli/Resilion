@@ -7,6 +7,12 @@ namespace Resilion;
 /// </summary>
 internal sealed class FallbackStrategy<TResult> : Strategy<TResult>
 {
+    /// <inheritdoc/>
+    internal override bool MayInvokeCallbackConcurrently => false;
+
+    /// <inheritdoc/>
+    internal override bool PassesContextThrough => true;
+
     private readonly FallbackStrategyOptions<TResult> _options;
 
     internal FallbackStrategy(FallbackStrategyOptions<TResult> options)

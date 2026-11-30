@@ -177,10 +177,32 @@ The tag key is available as `ResilionTelemetry.ChaosStrategyTag`. See
 
 ## Synchronous execution
 
-All four strategies implement real synchronous paths. One caveat: injected latency on the sync path
-waits on `CancellationToken.WaitHandle`, which has no `TimeProvider` equivalent, so a
-`FakeTimeProvider` cannot drive it — the same limitation as synchronous retry delays. Test sync
-latency with a short real delay, or test the async path.
+All four strategies implement real synchronous paths. Injected latency on the sync path blocks
+the calling thread, measured by the pipeline's `TimeProvider` exactly as the async path is — so a
+`FakeTimeProvider` drives it. Since the calling thread is the one blocked, run the sync call on
+another thread and advance the clock from the test.
+
+## Chaos in the standard HTTP pipeline
+
+`AddStandardResilienceHandler`'s pipeline is fixed, but its strategies are available as a building
+block, so you can add chaos innermost without copying the defaults:
+
+```csharp
+services.AddHttpClient("api").AddResilienceHandler("api-chaos", b => b
+    .AddStandardResilienceStrategies()
+    .AddChaosOutcome(new ChaosOutcomeStrategyOptions<HttpResponseMessage>
+    {
+        InjectionRate = 0.1,
+        EnabledGenerator = _ => !env.IsProduction(),
+        OutcomeGenerator = _ => Outcome<HttpResponseMessage>.FromResult(
+            new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)),
+    }));
+```
+
+This answers "does my standard handler really retry a 503?" by making one happen. See
+[http.md](http.md#extending-the-standard-pipeline) for how this path differs from the standard
+handler (request replay is the handler's argument; discarded responses are disposed at the end of
+the call).
 
 ## Injection rates from configuration
 
@@ -238,14 +260,6 @@ Things to know:
   of `1.5` fails at startup with the usual message.
 - A `TimeSpan` written as a bare number binds as **days**; write `"00:00:02"`. See
   [configuration.md](configuration.md#binding-notes).
-
-## Known limitations
-
-- **No chaos hook on `AddStandardResilienceHandler`.** The standard HTTP pipeline is fixed, so
-  injecting into it means composing the pipeline yourself with `AddResilienceHandler`. Tracked as
-  [#69](future-plans.md).
-- **Synchronous injected latency is not fake-clock testable**, as described above. Tracked as
-  [#9](future-plans.md).
 
 ## See also
 

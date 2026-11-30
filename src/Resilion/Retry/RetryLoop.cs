@@ -194,7 +194,8 @@ internal static class RetryLoop
     internal static Outcome<TResult> Execute<TResult, TPolicy>(
         TPolicy policy,
         Func<ResilienceContext, Outcome<TResult>> callback,
-        ResilienceContext context)
+        ResilienceContext context,
+        TimeProvider timeProvider)
         where TPolicy : struct, IRetryPolicy<TResult>
     {
         using var activity = StrategyActivity.Start("Retry", context);
@@ -232,10 +233,9 @@ internal static class RetryLoop
 
             if (delay > TimeSpan.Zero)
             {
-                // Sync path: WaitHandle for a cancellation-aware sleep. Bypasses TimeProvider —
-                // future-plans #9.
-                context.CancellationToken.WaitHandle.WaitOne(delay);
-                context.CancellationToken.ThrowIfCancellationRequested();
+                // Sync path: a cancellation-aware block, measured by the pipeline's TimeProvider so
+                // a fake clock drives it exactly as it drives the async Task.Delay above.
+                Internal.SyncDelay.Wait(timeProvider, delay, context.CancellationToken);
             }
         }
 

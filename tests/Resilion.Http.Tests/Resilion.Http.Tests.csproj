@@ -10,6 +10,9 @@
     <ProjectReference Include="..\..\src\Resilion.Extensions\Resilion.Extensions.csproj" />
     <ProjectReference Include="..\..\src\Resilion.RateLimiting\Resilion.RateLimiting.csproj" />
     <ProjectReference Include="..\..\src\Resilion.Http\Resilion.Http.csproj" />
+    <!-- Test-only: proves chaos composes with AddStandardResilienceStrategies (future-plans #69).
+         Resilion.Http itself must never reference Resilion.Chaos. -->
+    <ProjectReference Include="..\..\src\Resilion.Chaos\Resilion.Chaos.csproj" />
   </ItemGroup>
 
   <ItemGroup>
