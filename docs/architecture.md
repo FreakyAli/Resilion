@@ -100,7 +100,7 @@ A call flows inward through each strategy to the user delegate, then outcomes fl
 
 ### Sync vs async
 
-Both `Execute` and `ExecuteAsync` are provided. The sync path is a true sync implementation — strategies use `Thread.Sleep` / `WaitHandle` for delays, not sync-over-async wrapping. Exception: Hedging's sync path only supports sequential mode (`HedgingDelay = Timeout.InfiniteTimeSpan`) — parallel/latency modes require concurrent execution, so `Execute()` throws `InvalidOperationException` for those rather than silently degrading to sequential.
+Both `Execute` and `ExecuteAsync` are provided. The sync path is a true sync implementation — strategies block on a cancellation-aware wait for delays, not sync-over-async wrapping. That wait is measured by the pipeline's `TimeProvider` like the async path's `Task.Delay`: the system clock uses `CancellationToken.WaitHandle` with no allocation, and any other provider (a `FakeTimeProvider` in tests) gets a timer created from it. Exception: Hedging's sync path only supports sequential mode (`HedgingDelay = Timeout.InfiniteTimeSpan`) — parallel/latency modes require concurrent execution, so `Execute()` throws `InvalidOperationException` for those rather than silently degrading to sequential.
 
 ## Performance model
 

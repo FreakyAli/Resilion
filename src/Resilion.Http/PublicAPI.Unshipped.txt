@@ -2,3 +2,8 @@
 Resilion.Http.HttpRetryAfter
 static Resilion.Http.HttpRetryAfter.GetDelay(Resilion.RetryDelayGeneratorArgs<System.Net.Http.HttpResponseMessage!> args) -> System.TimeSpan?
 static Resilion.Http.HttpRetryAfter.GetDelay(System.Net.Http.HttpResponseMessage? response) -> System.TimeSpan?
+Resilion.Http.HttpPipelineBuilderExtensions
+static Resilion.Http.HttpPipelineBuilderExtensions.AddStandardHedgingStrategies(this Resilion.PipelineBuilder<System.Net.Http.HttpResponseMessage!>! builder) -> Resilion.PipelineBuilder<System.Net.Http.HttpResponseMessage!>!
+static Resilion.Http.HttpPipelineBuilderExtensions.AddStandardHedgingStrategies(this Resilion.PipelineBuilder<System.Net.Http.HttpResponseMessage!>! builder, System.Action<Resilion.Http.HttpStandardHedgingOptions!>! configure) -> Resilion.PipelineBuilder<System.Net.Http.HttpResponseMessage!>!
+static Resilion.Http.HttpPipelineBuilderExtensions.AddStandardResilienceStrategies(this Resilion.PipelineBuilder<System.Net.Http.HttpResponseMessage!>! builder) -> Resilion.PipelineBuilder<System.Net.Http.HttpResponseMessage!>!
+static Resilion.Http.HttpPipelineBuilderExtensions.AddStandardResilienceStrategies(this Resilion.PipelineBuilder<System.Net.Http.HttpResponseMessage!>! builder, System.Action<Resilion.Http.HttpStandardResilienceOptions!>! configure) -> Resilion.PipelineBuilder<System.Net.Http.HttpResponseMessage!>!

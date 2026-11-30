@@ -36,15 +36,11 @@ entry without a row here — is a bug in this file; see CONTRIBUTING.md § Futur
 | # | Item | Priority | Type | Target | Effort | Status |
 |---|------|----------|------|--------|--------|--------|
 | 4 | Per-call delegate allocation in pipeline chain | P1 | Improvement | post-1.0 | High | Open |
-| 72 | FallbackAction rejects a bare lambda (CS1660) | P1 | Fix | post-1.0 | Low | Open |
-| 9 | Synchronous delays bypass TimeProvider (untestable) | P1 | Fix | post-1.0 | Low | Open |
 | 54 | Evaluate multi-targeting net9.0 for System.Threading.Lock | P1 | Improvement | post-1.0 | Medium | Open |
-| 64 | Synchronous handler invocation is internal | P2 | Improvement | unscheduled | Low | Open |
 | 45 | Telemetry enrichment (MeteringEnricher, listeners) | P2 | Feature | unscheduled | High | Open |
 | 11 | Hedging: O(N²) WhenAny continuation registration (needs #54) | P2 | Improvement | unscheduled | Medium | Open |
 | 5 | CancellationTokenSource pooling for Timeout | P2 | Improvement | unscheduled | Medium | Open |
-| 66 | Synchronous ExecuteOutcome | P3 | Feature | unscheduled | Medium | Open |
-| 69 | No chaos injection on the standard HTTP handler | P3 | Feature | unscheduled | Medium | Open |
+| 73 | AddResilienceHandler disposes discarded responses late | P3 | Improvement | unscheduled | Low | Open |
 | 48 | Benchmark CI on PRs | P3 | Infrastructure | unscheduled | Low | Open |
 | 47 | CI code coverage collection | P3 | Infrastructure | unscheduled | Medium | **Blocked** |
 
@@ -57,90 +53,6 @@ _Empty._ Everything that was blocking 1.0.0 has shipped — see `## Retired item
 already claims untrue, or produces a silently wrong answer.
 
 ## P1 — Next (post-1.0)
-
-### 72. `FallbackAction` Rejects a Bare Lambda
-
-**Status:** Open
-**Type:** Fix
-**Target:** post-1.0
-**Verified:** 2026-11-30 — a scratch project referencing `src/Resilion` assigning
-`FallbackAction = ctx => "x"`, `= (context) => "x"` and `= async ctx => { await Task.Yield(); return "x"; }`
-to a `FallbackStrategyOptions<string>` → `CS1660: Cannot convert lambda expression to type
-'FallbackAction<string>' because it is not a delegate type`, all three.
-
-**Why**
-
-This is #62 again, on the one callback property #62 did not cover. `FallbackAction<TResult>` is a
-struct with implicit conversions from a constant, `Func<FallbackContext<T>, T>` and
-`Func<FallbackContext<T>, ValueTask<T>>`. C# will not apply a user-defined conversion to a lambda,
-so a factory must first be assigned to an explicitly typed `Func` variable. The constant form works,
-which is why every test and sample uses it and nothing caught this.
-
-The docs had been promising the natural syntax: README's two factory samples (one also used a
-`FallbackActionAsync` property that has never existed) and `FallbackAction`'s own XML `<example>`.
-Those were corrected to the typed-variable form when #70 retired; `fallback.md` already used it.
-
-**Options**
-
-1. **Additive, no break:** static factories that take the delegate as a parameter, where a lambda
-   *does* convert — e.g. `FallbackAction<T>.From(Func<FallbackContext<T>, T>)` and an async
-   overload — and/or `AddFallback` overloads taking the factory directly. Fixes the ergonomics
-   without touching the shipped surface. **Public API: two to four members.**
-2. **#62's route — make it a delegate.** Cleanest end state, but it removes the constant
-   conversion (`FallbackAction = "default"`, the form everyone uses) and changes a shipped type.
-   That is a 2.0 change.
-
-(1) now, with (2) considered only if a 2.0 happens for other reasons. If the sync and async
-factories share a name, probe overload resolution for `async` and expression-bodied lambdas before
-settling on it. That is unverified here.
-
-**Effort:** Low.
-
----
-
-### 9. Synchronous Delays Bypass `TimeProvider` (Untestable)
-
-**Status:** Open
-**Type:** Fix
-**Target:** post-1.0
-**Verified:** 2026-11-30 — `grep -rn 'WaitHandle.WaitOne' src/ --include='*.cs' | grep -v /obj/`
-→ two sites: `src/Resilion/Retry/RetryLoop.cs:237` and
-`src/Resilion.Chaos/ChaosLatencyStrategy.cs:56`. (Three until #27 merged the two retry copies.)
-
-**Why**
-
-This entry previously claimed that `CancellationToken.WaitHandle` "lazily allocates a
-`ManualResetEvent` that is never explicitly disposed … on every retry delay". **That is wrong.** The
-handle is allocated **once per `CancellationTokenSource`**, is disposed with the CTS, and for a
-default (`CanBeCanceled == false`) token the runtime uses a static never-signalled event with no
-allocation at all. Across a retry loop the cost amortises to near zero, and the obvious alternatives
-are worse: `Thread.Sleep` loses cancellation responsiveness, spin-polling burns CPU.
-
-**The real defect** is that every synchronous delay in the library waits via
-`WaitHandle.WaitOne(delay)`, **bypassing the configured `TimeProvider` entirely**.
-`builder.TimeProvider` is this repo's single time-injection seam — it is how every other timing test
-uses `FakeTimeProvider`. So **no synchronous delay can be driven by a fake clock, and no sync
-timing test can be deterministic.**
-
-It was previously a retry-only problem. `Resilion.Chaos`'s latency strategy has the same shape and
-therefore inherits it: `ChaosLatencyStrategy.ExecuteAsync` delays through `_timeProvider` and is
-fully `FakeTimeProvider`-driven, while `Execute` cannot be. `ChaosLatencyStrategyTests` works
-around it with a short real delay and a comment pointing here.
-
-**Each new synchronous delay added to the library adds a site**, so the fix gets slightly more
-valuable each time rather than less.
-
-**Fix**
-
-Needs a sync-waitable abstraction over `TimeProvider` — something that can block the calling thread
-for a provider-controlled duration while remaining cancellation-responsive. That is a design change,
-not a patch, which is why this is not a 1.0 item. Do it when someone actually needs deterministic
-sync timing coverage, or when a third site appears. (#27 took it from three to two; retry's sync
-delay now has exactly one call site, in `RetryLoop.Execute`, so the fix is one change there.)
-
-**Effort:** Low to write, medium to design well.
-
----
 
 ### 54. Evaluate Multi-Targeting net9.0 for `System.Threading.Lock`
 
@@ -389,79 +301,35 @@ cancellation.
 
 ---
 
-### 64. Synchronous Handler Invocation Is Internal
+## P3 — Low priority / blocked
+
+### 73. `AddResilienceHandler` Disposes Discarded Responses Late
 
 **Status:** Open
 **Type:** Improvement
 **Target:** unscheduled
-**Verified:** 2026-11-30 — `grep -n 'public delegate\|internal static void InvokeSync' src/Resilion/ResilienceEventHandler.cs`
-→ the handler is a `public delegate` (`:38`); only the `InvokeSync` helper (`:66`) is `internal`.
+**Verified:** 2026-11-30 — `grep -n 'sequentialAttempts' src/Resilion.Http/ResilionHttpClientBuilderExtensions.cs`
+→ the standard handler passes `true`; `AddResilienceHandler` passes `false`.
 
 **Why**
 
-An earlier version of this entry said a user's `OnRetry` could only be *replaced*, never wrapped.
-That stopped being true when `ResilienceEventHandler<TArgs>` became a public delegate (#62).
-Anyone can now wrap a user handler and await it:
-
-```csharp
-var user = options.OnRetry;
-options = options with { OnRetry = async e => { Observe(e); if (user is { } u) await u(e); } };
-```
-
-The remaining gap is on the **synchronous** path. `InvokeSync` is internal (its logic now lives in
-`Internal/SyncOverAsync`, shared with async fallback factories since #70), and it is what runs a
-handler to completion on a blocked thread without deadlocking: it clears the
-`SynchronizationContext` and leaves a non-default `TaskScheduler` before blocking. An
-out-of-package custom strategy that invokes a user handler from its own `Execute` has to duplicate
-that handling, or it deadlocks under WPF, WinForms or a custom scheduler.
-
-`Resilion.Http`'s `HttpAttemptTracker` is **not** an example of this limit. It disposes responses
-from losing attempts, including hedged stragglers that answer after the handler returns. `OnRetry`
-never sees those stragglers. For a pipeline passed to `AddResilienceHandler`, the handler never
-holds the options it would need to wrap. So the tracker would exist either way.
-
-**Fix:** expose `InvokeSync` publicly, as an extension on the delegate. **Public API: one method.**
-
-**Effort:** Low.
-
----
-
-## P3 — Low priority / blocked
-
-### 69. No Chaos Injection on the Standard HTTP Handler
-
-**Status:** Open
-**Type:** Feature
-**Target:** unscheduled
-**Verified:** 2026-11-30 — `grep -n 'Chaos' src/Resilion.Http/*.cs src/Resilion.Http/Internal/*.cs`
-→ no matches. `HttpStandardResilienceOptions` exposes `RateLimiter`, `TotalRequestTimeout`,
-`Retry`, `CircuitBreaker`, `AttemptTimeout` and `RequestReplay`, with no chaos hook.
-
-**Why**
-
-`AddStandardResilienceHandler` builds a fixed five-strategy pipeline, so there is no way to inject
-chaos into it. That is the pipeline most users will actually run, and therefore the one most worth
-testing — "does my standard handler really retry a 503?" is answerable only by making a 503 happen.
-
-**There is a real workaround, which is why this is unscheduled rather than P1:**
-`AddResilienceHandler(key, builder => …)` takes a pipeline you compose yourself, so you can
-reproduce the standard shape and add chaos innermost. The cost is that you now maintain a copy of
-the standard pipeline's defaults, which will drift from ours.
+Found while doing #69. The standard handler knows its attempts never overlap, so `HttpAttemptTracker`
+disposes a discarded response as soon as the next attempt starts. `AddResilienceHandler` cannot know
+that — the caller may have added hedging — so it defers disposal to the end of the call. Nothing
+leaks, but each discarded response holds its connection through the backoff. Since #69 this also
+applies to pipelines built from `AddStandardResilienceStrategies`, which are sequential in fact.
 
 **Options**
 
-1. **A `Chaos` property on `HttpStandardResilienceOptions`**, appended innermost when set. Smallest
-   surface, but it puts a `Resilion.Chaos` type on a `Resilion.Http` options class, which would
-   make `Resilion.Http` depend on `Resilion.Chaos` — a chaos dependency for every HTTP consumer.
-   Probably disqualifying on its own.
-2. **A separate `AddStandardResilienceHandlerWithChaos` in a `Resilion.Http.Chaos` package**, which
-   depends on both and keeps the base package clean. More packaging for a testing-only feature.
-3. **Expose the standard pipeline's configuration as a reusable builder action**, so a caller can
-   compose it with their own additions without copying the defaults. Solves the drift problem
-   generally, not just for chaos, and adds no cross-package dependency.
+1. An `AddResilienceHandler` parameter declaring the attempts sequential. Simple, but trusts the
+   caller, and a wrong `true` with hedging disposes a response another attempt is still using.
+2. Let `Resilion.Http` ask the built pipeline whether it contains a strategy that overlaps attempts.
+   Correct by construction; needs either an `InternalsVisibleTo` from `Resilion` to `Resilion.Http`
+   or a small public query on `Pipeline`.
 
-(3) looks best and is the only one that helps anyone not doing chaos. Do not start any of them
-without deciding which.
+(2) is the safe one. Low priority: the cost is connection hold time during backoff, not a leak.
+
+**Effort:** Low.
 
 ---
 
@@ -566,24 +434,6 @@ have probably moved since, so re-check before assuming it still reproduces.
 
 ---
 
-### 66. Synchronous ExecuteOutcome
-
-**Status:** Open
-**Type:** Feature
-**Target:** unscheduled
-**Verified:** 2026-11-30 — `Pipeline<TResult>` (`PipelineOfT.cs:111`) and `Pipeline` (`Pipeline.cs:191`)
-expose `ExecuteOutcomeAsync` but no sync equivalent; `ResilienceHandler.cs:86` throws
-`NotSupportedException` for `Send`.
-
-**Why**
-
-`ExecuteOutcomeAsync` is what lets a caller see the winning outcome without it being thrown, which
-is how `Resilion.Http` identifies the response to keep and disposes the rest. There is no
-synchronous counterpart, so `HttpClient.Send` cannot be supported without either leaking responses
-or behaving differently from the async path — it throws `NotSupportedException` instead.
-
----
-
 ## Retired items
 
 Numbers that have left the active list. **Never reuse a number.**
@@ -619,7 +469,12 @@ Numbers that have left the active list. **Never reuse a number.**
 | 65 | Registry factory with IServiceProvider | Implemented — two `RegisterPipeline` overloads taking `Action<…, IServiceProvider>`, throwing at registration on a provider-less registry. Doing it deleted `Resilion.Http`'s `RootProviderAccessor`, which the entry called "deterministic" — it was not: resolving a pipeline before any client existed threw (and #67 then cached that), and the accessor was shared across containers built from one collection. See CHANGELOG `[Unreleased]`. |
 | 67 | Registry caches a failed pipeline build until invalidated | Fixed with the entry's option (1) plus backoff, but keeping the entry rather than removing it: the failure is stored in it and rethrown for one second, then the factory re-runs. Keeping the entry is what makes the window work and keeps `InvalidatePipeline` returning `true` for a remembered failure. See CHANGELOG `[Unreleased]` and [dynamic-reload.md](dynamic-reload.md#consistency). |
 | 68 | Chaos strategy options not bindable from IConfiguration | Implemented — four DTOs in `Resilion.Chaos.Configuration` (not `Resilion.Extensions`, which does not reference chaos). `Enabled` deliberately not bindable; `InjectionRate: 0` is the off-switch. The entry's claim that only the behaviour options "cannot be usefully bound" was wrong — fault and outcome need their payload in code too — so all four got a DTO for the rate. See CHANGELOG `[Unreleased]` and [chaos.md](chaos.md#injection-rates-from-configuration). |
+| 66 | Synchronous ExecuteOutcome | Implemented — `ExecuteOutcome` on `Pipeline` and `Pipeline<T>`, and with it synchronous `HttpClient.Send` in `Resilion.Http`. The standard hedging handler refuses `Send` outside sequential mode rather than degrading. See CHANGELOG `[Unreleased]`. |
+| 69 | No chaos injection on the standard HTTP handler | Done with option (3): `AddStandardResilienceStrategies` / `AddStandardHedgingStrategies` on `PipelineBuilder<HttpResponseMessage>`, and the standard handlers now call them, so there is one implementation. No `Resilion.Chaos` dependency. Residual difference (late disposal on `AddResilienceHandler`) filed as #73. See CHANGELOG `[Unreleased]`. |
 | 71 | `AddResiliencePipeline<TOptions>` emits IL2091 under Native AOT | Fixed in 1.0.0 (`e486310`) — `DynamicallyAccessedMembers` on both configurators and the four public overloads. Re-verified 2026-11-30: AOT publish of the samples emits no IL warnings. See CHANGELOG `[1.0.0]`. |
+| 9 | Synchronous delays bypass TimeProvider (untestable) | Fixed — one internal `SyncDelay.Wait`: the system clock keeps the allocation-free `WaitHandle` path, any other provider gets a timer created from it and a `ManualResetEventSlim`. Retry and chaos latency both use it. See CHANGELOG `[Unreleased]`. |
+| 64 | Synchronous handler invocation is internal | Done — `ResilienceEventHandlerExtensions` and `InvokeSync` made public, with a null check, and documented in [custom-strategies.md](custom-strategies.md#invoking-a-users-callback). See CHANGELOG `[Unreleased]`. |
+| 72 | FallbackAction rejects a bare lambda (CS1660) | Fixed with the entry's option (1): `FallbackAction<T>.From` and `FromAsync`, separate names so `async` lambdas are never ambiguous. Additive; option (2), making it a delegate, stays a 2.0 question. See CHANGELOG `[Unreleased]`. |
 
 ---
 

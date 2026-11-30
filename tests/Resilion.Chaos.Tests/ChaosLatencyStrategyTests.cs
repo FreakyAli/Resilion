@@ -130,11 +130,43 @@ public class ChaosLatencyStrategyTests
     }
 
     [Fact]
-    public void Sync_AlwaysInject_DelaysByConfiguredLatency()
+    public void Sync_AlwaysInject_IsDrivenByTheFakeClock()
     {
-        // The sync path waits on CancellationToken.WaitHandle, which has no TimeProvider
-        // equivalent, so this is real wall-clock time — kept tiny deliberately. Documented on
-        // the strategy; same limitation as synchronous retry delays (future-plans #9).
+        // Before future-plans #9 the sync path waited on CancellationToken.WaitHandle and ignored
+        // the TimeProvider, so this could only be tested in real time.
+        var time = new FakeTimeProvider();
+        var pipeline = Pipeline.Create(b =>
+        {
+            b.TimeProvider = time;
+            b.AddChaosLatency(new ChaosLatencyStrategyOptions
+            {
+                InjectionRate = 1.0,
+                Randomizer = () => 0.0,
+                Latency = TimeSpan.FromHours(1),
+            });
+        });
+
+        string? result = null;
+        var thread = new Thread(() => result = pipeline.Execute(ct => "real")) { IsBackground = true };
+        thread.Start();
+
+        Assert.False(thread.Join(TimeSpan.FromMilliseconds(200)), "Returned before the fake hour passed.");
+
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (!thread.Join(TimeSpan.FromMilliseconds(10)) && DateTime.UtcNow < deadline)
+        {
+            time.Advance(TimeSpan.FromHours(1));   // nudge until the blocked thread's timer exists
+        }
+
+        Assert.False(thread.IsAlive, "Did not return after the fake clock passed the latency.");
+        Assert.Equal("real", result);
+    }
+
+    [Fact]
+    public void Sync_AlwaysInject_SystemClock_DelaysByConfiguredLatency()
+    {
+        // The system-clock path is a different branch (WaitHandle, allocation-free); keep one
+        // real-time check on it, tiny deliberately.
         var pipeline = Pipeline.Create(b => b.AddChaosLatency(new ChaosLatencyStrategyOptions
         {
             InjectionRate = 1.0,

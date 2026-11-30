@@ -285,6 +285,56 @@ public sealed class Pipeline : IDisposable, IAsyncDisposable
             cancellationToken);
     }
 
+    /// <summary>
+    /// Executes a synchronous operation and returns the <see cref="Outcome{TResult}"/> without
+    /// rethrowing. The synchronous counterpart of
+    /// <see cref="ExecuteOutcomeAsync{TResult, TState}"/>.
+    /// </summary>
+    /// <typeparam name="TResult">The result type.</typeparam>
+    /// <typeparam name="TState">The type of the state passed to the callback.</typeparam>
+    /// <param name="action">
+    /// The operation to execute. It reports failure by returning
+    /// <see cref="Outcome{TResult}.FromException(Exception)"/>; an exception it throws instead is
+    /// not captured and propagates to the caller, exactly as on the asynchronous path.
+    /// </param>
+    /// <param name="state">State passed to the callback.</param>
+    /// <param name="context">The execution context (not pooled — caller manages lifetime).</param>
+    /// <returns>
+    /// The outcome of the operation. A failed outcome is returned, not thrown; call
+    /// <see cref="Outcome{TResult}.ThrowIfFailed"/> to rethrow it.
+    /// </returns>
+    /// <remarks>
+    /// Every strategy runs on its synchronous path, with the same limits as <c>Execute</c>: sync
+    /// hedging is sequential-only and throws for parallel and latency modes. The context is
+    /// neither rented nor returned here; as with
+    /// <see cref="ExecuteOutcomeAsync{TResult, TState}"/>, the caller owns it — typically renting
+    /// it from <see cref="ResilienceContextPool"/> and returning it afterwards.
+    /// </remarks>
+    public Outcome<TResult> ExecuteOutcome<TResult, TState>(
+        Func<TState, ResilienceContext, Outcome<TResult>> action,
+        TState state,
+        ResilienceContext context)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        ArgumentNullException.ThrowIfNull(context);
+        context.PipelineName = _name;
+
+        // Marked synchronous like Execute's pooled context, but restored afterwards: this context
+        // is caller-owned and may be handed to ExecuteOutcomeAsync next without a pool round trip.
+        var wasSynchronous = context.IsSynchronous;
+        context.IsSynchronous = true;
+        try
+        {
+            return _component.Execute(
+                ctx => action(state, ctx),
+                context);
+        }
+        finally
+        {
+            context.IsSynchronous = wasSynchronous;
+        }
+    }
+
     private int _disposed;
 
     /// <inheritdoc />

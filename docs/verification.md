@@ -144,7 +144,7 @@ grep -c 'for (var attempt = 0' src/Resilion/Retry/*.cs
 ## Claims made in the README and docs
 
 ```bash
-# Is the synchronous-execution claim qualified?  (retired #61; see #70 and #9)
+# Is the synchronous-execution claim qualified?  (retired #61, #70, #9)
 grep -rn 'Task.Run' src/ --include='*.cs' | grep -v /obj/
 grep -rn 'WaitHandle.WaitOne' src/ --include='*.cs' | grep -v /obj/
 # Expected 2026-11-30 — three Task.Run call sites (plus prose in Internal/SyncOverAsync.cs):
@@ -153,10 +153,12 @@ grep -rn 'WaitHandle.WaitOne' src/ --include='*.cs' | grep -v /obj/
 #   Internal/SyncOverAsync.cs:75   RunOnThreadPool — the one shared sync-over-async helper for
 #                                  event handlers and async fallback factories, taken only under
 #                                  a non-default TaskScheduler. No token, deliberately (retired #70)
-# Two WaitHandle.WaitOne sites, both bypassing TimeProvider and tracked as #9:
-#   Retry/RetryLoop.cs:237 and ChaosLatencyStrategy.cs:56.
+# One WaitHandle.WaitOne site: Internal/SyncDelay.cs:11
+29, the system-clock fast path of the one
+# synchronous wait, used by retry and chaos latency. Any other TimeProvider gets a timer from it
+# (retired #9). A WaitOne anywhere else is a sync delay that ignores the TimeProvider again.
 grep -n 'sync-over-async\|No blocking calls\|true sync' README.md docs/comparison-with-polly.md
-# Every hit must be accompanied by the documented limits (four, in README "Sync and Async"), or
+# Every hit must be accompanied by the documented limits (three, in README "Sync and Async"), or
 # the claim is overbroad.
 
 # Do the published benchmark numbers still match the code?
@@ -215,7 +217,8 @@ grep -niE 'grep (confirms|across)|confirmed via grep' docs/future-plans.md
 echo "entries: $(grep -c '^### [0-9]' docs/future-plans.md)  \
 status: $(grep -c '^\*\*Status:\*\*' docs/future-plans.md)  \
 verified: $(grep -c '^\*\*Verified:\*\*' docs/future-plans.md)"
-# Expected 2026-11-30: 12 / 12 / 12 (#27, #63, #65, #67, #68, #70, #71 retired; #72 filed).
+# Expected 2026-11-30: 8 / 8 / 8 (since 1.0.0: #9, #27, #63, #64, #65, #66, #67, #68, #69, #70,
+# #71, #72 retired; #72 and #73 filed).
 
 # No dangling item references anywhere in the docs. A reference resolves if it matches either an
 # active entry or a row in the Retired items table — pointing at a retired number is legitimate.

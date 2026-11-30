@@ -7,7 +7,7 @@ namespace Resilion;
 /// </summary>
 /// <remarks>
 /// The pipeline's <c>ExecuteAsync</c> methods use this pool automatically. Only use it directly
-/// when you need a custom context for <c>ExecuteOutcomeAsync</c>.
+/// when you need a custom context for <c>ExecuteOutcome</c> or <c>ExecuteOutcomeAsync</c>.
 /// </remarks>
 public sealed class ResilienceContextPool
 {

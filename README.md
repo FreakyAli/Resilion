@@ -58,11 +58,11 @@ var pipeline = Pipeline.Create(b => b
 
 ### Sync and Async
 Every built-in strategy has a **real synchronous implementation** on its own execution path —
-`Thread.Sleep` and `WaitHandle`, not `.GetAwaiter().GetResult()` over the async path. This matters
+a cancellation-aware blocking wait, not `.GetAwaiter().GetResult()` over the async path. This matters
 on WinForms/WPF UI threads, ASP.NET Framework, and anywhere blocking on an async call risks
 deadlock.
 
-Four limits, so you can tell whether this covers your case:
+Three limits, so you can tell whether this covers your case:
 
 - An **async** fallback factory or event handler (`OnRetry`, `OnTimeout`, …) is still async work
   run from a sync call, so the sync path has to block on it — sync-over-async. It does **not** hop
@@ -73,11 +73,15 @@ Four limits, so you can tell whether this covers your case:
   on the thread pool.
 - **Sync hedging is sequential-only.** Parallel and latency modes need real concurrency, so
   `Execute` throws for them rather than silently degrading.
-- **Sync delays are not driven by `TimeProvider`** — retry backoff and injected chaos latency
-  alike — so they can't be advanced by `FakeTimeProvider` in tests
-  ([future-plans #9](docs/future-plans.md)).
+  The same rule makes `AddStandardHedgingHandler` refuse `HttpClient.Send` unless hedging is
+  sequential; the standard handler and custom HTTP pipelines support `Send` fully.
+
+Sync delays — retry backoff, injected chaos latency — are measured by the pipeline's
+`TimeProvider` exactly as async ones are, so `FakeTimeProvider` drives sync tests too.
 - A **custom** strategy must override `Execute`; the base implementation throws under a
-  `SynchronizationContext` rather than risking a deadlock on your behalf.
+  `SynchronizationContext` rather than risking a deadlock on your behalf. To call a user's event
+  handler from your `Execute`, use the public `InvokeSync` extension — the same deadlock-safe
+  helper the built-in strategies use ([docs/custom-strategies.md](docs/custom-strategies.md#invoking-a-users-callback)).
 
 ```csharp
 // Synchronous execution
@@ -273,22 +277,19 @@ var pipeline = Pipeline.Create<string>(b => b.AddFallback(
         FallbackAction = "default-value",  // Static value
     }));
 
-// Or with a function. A factory must be a typed delegate: FallbackAction is a struct, so a bare
-// lambda does not convert to it (CS1660; see future-plans #72).
-Func<FallbackContext<string>, string> fromCache = context => GetCachedValue() ?? "default";
+// Or with a function — From for a sync factory, FromAsync for an async one:
 var pipeline = Pipeline.Create<string>(b => b.AddFallback(
     new FallbackStrategyOptions<string>
     {
-        FallbackAction = fromCache,
+        FallbackAction = FallbackAction<string>.From(context => GetCachedValue() ?? "default"),
     }));
 
 // Or async:
-Func<FallbackContext<string>, ValueTask<string>> fromCacheAsync = async context =>
-    await GetCachedValueAsync(context.Context.CancellationToken) ?? "default";
 var pipeline = Pipeline.Create<string>(b => b.AddFallback(
     new FallbackStrategyOptions<string>
     {
-        FallbackAction = fromCacheAsync,
+        FallbackAction = FallbackAction<string>.FromAsync(async context =>
+            await GetCachedValueAsync(context.Context.CancellationToken) ?? "default"),
     }));
 ```
 
@@ -420,6 +421,8 @@ per-attempt timeout, retrying 5xx, 408, 429, `HttpRequestException` and `Timeout
 A `Retry-After` header on a retried response is honoured: the retry waits as long as the server
 asked instead of backing off blindly. `AddStandardHedgingHandler()` swaps retry for hedging, and `AddResilienceHandler(key, …)` takes a
 pipeline you build yourself.
+To extend the standard pipeline — with chaos injection, say — start one with
+`AddStandardResilienceStrategies()` and add to it; it is the same code the standard handler runs.
 
 Discarded responses are disposed for you, so a retry-heavy client does not exhaust its connection
 pool. See [docs/http.md](docs/http.md) for `Retry-After`, request replay, hedging, what to catch,

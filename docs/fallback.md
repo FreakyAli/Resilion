@@ -30,22 +30,27 @@ var result = await pipeline.ExecuteAsync(ct =>
 
 ## FallbackAction — three forms
 
-`FallbackAction<T>` supports implicit conversion from three types, so you write natural C#:
-
 ```csharp
-// 1. Constant value
+// 1. Constant value — converts implicitly
 FallbackAction = "cached-default"
 
 // 2. Sync factory — compute from the failure
-Func<FallbackContext<string>, string> factory =
-    ctx => $"Error: {ctx.Exception?.Message}";
-FallbackAction = factory
+FallbackAction = FallbackAction<string>.From(ctx => $"Error: {ctx.Exception?.Message}")
 
 // 3. Async factory — call a secondary service or cache
-Func<FallbackContext<string>, ValueTask<string>> asyncFactory =
-    async ctx => await cache.GetAsync("fallback-key");
-FallbackAction = asyncFactory
+FallbackAction = FallbackAction<string>.FromAsync(async ctx => await cache.GetAsync("fallback-key"))
 ```
+
+**Why `From`/`FromAsync` and not a bare lambda.** `FallbackAction<T>` is a struct, and C# will
+not convert a lambda to a struct even through an implicit conversion — `FallbackAction = ctx => …`
+is `CS1660`. `From` and `FromAsync` take the factory as a delegate parameter, where a lambda does
+convert. They are separate names so an `async` lambda is never ambiguous between them. A variable
+already typed as `Func<FallbackContext<T>, T>` or `Func<FallbackContext<T>, ValueTask<T>>` still
+converts implicitly, as it always has.
+
+On the synchronous path an async factory runs on the calling thread with the
+`SynchronizationContext` cleared, so one that completes synchronously never leaves that thread —
+see the README's "Sync and Async" section.
 
 The factory receives `FallbackContext<T>` which includes:
 - `Outcome` — the failed outcome (exception or bad result)
@@ -80,7 +85,10 @@ var pipeline = Pipeline.Create<string>(b => b.AddFallback(
     {
         FallbackAction = "cached-value",
         OnFallback = e =>
-            logger.LogWarning(e.Outcome.Exception, "Fallback activated, returning {Result}", e.FallbackResult),
+        {
+            logger.LogWarning(e.Outcome.Exception, "Fallback activated, returning {Result}", e.FallbackResult);
+            return default;
+        },
     }));
 ```
 

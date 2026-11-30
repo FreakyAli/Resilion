@@ -268,15 +268,6 @@ public class StandardHedgingHandlerTests
         Assert.NotNull(services.BuildServiceProvider().GetRequiredService<IHttpClientFactory>());
     }
 
-    [Fact]
-    public void Sync_Send_ThrowsNotSupported()
-    {
-        var stub = StubHttpMessageHandler.WithStatuses(HttpStatusCode.OK);
-        var (provider, client) = TestClientFactory.Build(stub, b => b.AddStandardHedgingHandler());
-        using var scope = provider;
-
-        using var request = new HttpRequestMessage(HttpMethod.Get, Endpoint);
-        Assert.Throws<NotSupportedException>(() => client.Send(request));
-        Assert.Equal(0, stub.Sends);
-    }
+    // Synchronous HttpClient.Send — refused in parallel/latency mode, supported in sequential
+    // mode — is covered by SyncSendTests.
 }

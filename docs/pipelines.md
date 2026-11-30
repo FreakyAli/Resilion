@@ -164,6 +164,11 @@ finally
 }
 ```
 
+`ExecuteOutcome` is the synchronous form, with the same signature minus the `ValueTask`: it runs
+the pipeline's sync path (every strategy's real `Execute`), and returns the outcome instead of
+throwing. As with the async form, the context is yours — rent it, pass it, return it. An exception
+thrown by your callback itself, rather than produced as an outcome by a strategy, still propagates.
+
 ## Disposal
 
 Pipelines implement `IDisposable`. Dispose when strategies hold resources (circuit breaker timers). Pipelines from `AddPipeline` composition share ownership — dispose composed pipelines separately.

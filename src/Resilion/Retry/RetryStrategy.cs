@@ -23,7 +23,7 @@ internal sealed class RetryStrategy : Strategy
     protected internal override Outcome<TResult> Execute<TResult>(
         Func<ResilienceContext, Outcome<TResult>> callback,
         ResilienceContext context)
-        => RetryLoop.Execute(new UntypedRetryPolicy<TResult>(_options), callback, context);
+        => RetryLoop.Execute(new UntypedRetryPolicy<TResult>(_options), callback, context, _timeProvider);
 }
 
 /// <summary>
@@ -49,5 +49,5 @@ internal sealed class RetryStrategy<TResult> : Strategy<TResult>
     protected internal override Outcome<TResult> Execute(
         Func<ResilienceContext, Outcome<TResult>> callback,
         ResilienceContext context)
-        => RetryLoop.Execute(new TypedRetryPolicy<TResult>(_options), callback, context);
+        => RetryLoop.Execute(new TypedRetryPolicy<TResult>(_options), callback, context, _timeProvider);
 }

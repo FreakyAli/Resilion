@@ -39,8 +39,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   created with its public constructor has none, and the overloads throw
   `InvalidOperationException` at registration rather than at first build
 
+- **`FallbackAction<T>.From` and `FallbackAction<T>.FromAsync` — fallback factories as bare
+  lambdas.** `FallbackAction<T>` is a struct, and C# does not convert a lambda to a struct, so
+  `FallbackAction = ctx => …` was `CS1660` and a factory had to be assigned to a typed `Func`
+  variable first. The two factories take the delegate as a parameter, where a lambda converts:
+  `FallbackAction = FallbackAction<string>.From(ctx => …)`. Separate names keep an `async` lambda
+  unambiguous. The implicit conversions are unchanged, so nothing that compiled stops compiling
+
+- **`ResilienceEventHandlerExtensions.InvokeSync` is public.** It is how the built-in strategies
+  run a user's event handler on the synchronous path without deadlocking under a
+  `SynchronizationContext` or a non-default `TaskScheduler`; a custom strategy that invokes its
+  own callbacks from `Execute` previously had to reimplement that, or deadlock under WPF and
+  WinForms. Now also null-checks its handler
+
+- **`AddStandardResilienceStrategies` and `AddStandardHedgingStrategies` — the standard HTTP
+  pipelines as a building block.** Extensions on `PipelineBuilder<HttpResponseMessage>`, so
+  `AddResilienceHandler(key, b => b.AddStandardResilienceStrategies().AddChaosOutcome(…))` gets the
+  standard strategies, order, HTTP defaults and validation plus your additions. Chaos injection
+  into the standard pipeline was previously only possible by copying its defaults, which then
+  drifted. `AddStandardResilienceHandler` and `AddStandardHedgingHandler` are now built from these
+  same methods, so the two paths cannot diverge. `Resilion.Http` gains no `Resilion.Chaos`
+  dependency. On this path request replay is `AddResilienceHandler`'s argument (setting
+  `o.RequestReplay` throws rather than being ignored), and the hedging block requires
+  `CloneRequest`
+
+- **`Pipeline.ExecuteOutcome` and `Pipeline<T>.ExecuteOutcome` — the synchronous counterpart of
+  `ExecuteOutcomeAsync`.** Returns the `Outcome<T>` instead of throwing its exception, through the
+  pipeline's real sync path. Same contract as the async form: the caller owns the context
+- **`HttpClient.Send` goes through the pipeline.** It threw `NotSupportedException` in 1.0.0,
+  because a sync path needed the outcome-returning execute above. The standard handler and
+  `AddResilienceHandler` pipelines now run synchronously end to end — each attempt calls the inner
+  handler's `Send`, nothing blocks on a task — with the same response disposal, request replay and
+  `Retry-After` as `SendAsync`. `CloneRequest` buffers with `HttpContent.CopyTo`, so cloning is
+  synchronous too. `AddStandardHedgingHandler` still refuses `Send` with `NotSupportedException` in
+  parallel or latency mode (the default) or with a delay generator, since sync hedging can only run
+  attempts one after another; sequential hedging works
+
 ### Changed
 
+- **Synchronous delays honour the pipeline's `TimeProvider`.** Sync retry backoff and sync chaos
+  latency waited on `CancellationToken.WaitHandle` and ignored the configured provider, so no sync
+  timing could be driven by `FakeTimeProvider` and every sync timing test needed real time. Both
+  now go through one internal wait: the system clock keeps the old allocation-free `WaitHandle`
+  path exactly, and any other provider has the delay's timer created from it. Cancellation still
+  interrupts the wait with the same `OperationCanceledException`
 - **A pipeline build that throws is no longer cached forever.** The registry cached each pipeline
   in a `Lazy<T>`, which caches a factory's exception: one failed build — a dependency not yet
   ready, bad values from a reload — left that key broken for the life of the process unless
@@ -81,7 +123,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - README's fallback factory samples did not compile: a bare lambda does not convert to the
   `FallbackAction<T>` struct (`CS1660`), and the async sample used a `FallbackActionAsync`
   property that does not exist. Both now use typed delegates, as does `FallbackAction`'s XML
-  example. The API gap itself is tracked as future-plans #72
+  example; they now use `From`/`FromAsync` (below)
+- `docs/fallback.md`'s `OnFallback` example returned `void`, which does not convert to an event
+  handler; it now returns `default`
 - `docs/retry.md` and `docs/testing.md` assigned an `Action<RetryAttemptEvent>` to `OnRetry`,
   which has not compiled since 1.0 made the handler a delegate. Both now use a lambda
 - `comparison-with-polly.md` and `migration-from-polly.md` no longer claim Polly's

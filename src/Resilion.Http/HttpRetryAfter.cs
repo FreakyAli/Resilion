@@ -4,7 +4,7 @@ namespace Resilion.Http;
 /// Reads an HTTP <c>Retry-After</c> header as a retry delay.
 /// </summary>
 /// <remarks>
-/// <see cref="GetDelay"/> is the standard handler's default
+/// <see cref="GetDelay(RetryDelayGeneratorArgs{HttpResponseMessage})"/> is the standard handler's default
 /// <see cref="RetryStrategyOptions{TResult}.DelayGenerator"/>, so a 429 or 503 that says how long
 /// to wait is retried after that long instead of on blind exponential backoff. Assign it yourself
 /// to get the same behaviour in a pipeline you build with <c>AddResilienceHandler</c>:
