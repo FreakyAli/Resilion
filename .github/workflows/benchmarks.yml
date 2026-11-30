@@ -98,16 +98,34 @@ jobs:
         if: steps.refs.outputs.skip != 'true'
         run: |
           collect() {
-            # One row per benchmark: name, mean (ns), standard error (ns), bytes/op.
-            jq -s '[ .[].Benchmarks[] | {
+            # One row per benchmark that produced a measurement: name, mean (ns), standard error
+            # (ns), bytes/op. A run that failed outright leaves no report, so emit [] rather than
+            # letting jq wait on stdin.
+            files=$(find "$1" -name '*-report*.json' ! -name '*-brief*' 2>/dev/null)
+            if [ -z "$files" ]; then echo '[]'; return; fi
+            jq -s '[ .[].Benchmarks[] | select(.Statistics.Mean != null) | {
                 name: .FullName,
                 mean: .Statistics.Mean,
                 se: .Statistics.StandardError,
                 bytes: (.Memory.BytesAllocatedPerOperation // 0)
-              } ]' $(find "$1" -name '*-report*.json' ! -name '*-brief*')
+              } ]' $files
           }
           collect "$RUNNER_TEMP/out-base" > base.json
           collect "$RUNNER_TEMP/out-head" > head.json
+
+          base_n=$(jq length base.json)
+          head_n=$(jq length head.json)
+          matched=$(jq -n --slurpfile b base.json --slurpfile h head.json \
+            '[ $h[0][] | select(.name as $n | any($b[0][]; .name == $n)) ] | length')
+          if [ "$base_n" -eq 0 ] || [ "$head_n" -eq 0 ] || [ "$matched" -eq 0 ]; then
+            {
+              echo "## Benchmarks: \`${{ steps.refs.outputs.base }}\` → \`${{ steps.refs.outputs.head }}\`"
+              echo
+              echo "**Comparison unavailable.** Valid measurements: base $base_n, head $head_n, in common $matched. See the step logs and the raw results artifact."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::Benchmark comparison unavailable — see the job summary."
+            exit 0
+          fi
 
           # Flag, per future-plans #48:
           #   time:  mean regressed > 10% AND the head mean lies outside base mean ± 2·SE

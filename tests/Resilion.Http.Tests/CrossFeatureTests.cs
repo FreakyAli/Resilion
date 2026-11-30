@@ -42,6 +42,7 @@ public class CrossFeatureTests
             b => b.AddStandardResilienceHandler(o =>
             {
                 o.TotalRequestTimeout = new TimeoutStrategyOptions { Timeout = TimeSpan.FromDays(1) };
+                o.AttemptTimeout = new TimeoutStrategyOptions { Timeout = TimeSpan.FromDays(1) };
             }),
             services => services.AddSingleton<TimeProvider>(time));
         using var _ = provider;

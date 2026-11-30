@@ -29,10 +29,11 @@ namespace Resilion.Http;
 /// strategies require <see cref="HttpRequestReplay.CloneRequest"/> and throw otherwise.
 /// </description></item>
 /// <item><description>
-/// <strong>Response disposal</strong>: an <c>AddResilienceHandler</c> pipeline may contain
-/// hedging, so the handler cannot assume attempts are sequential. A discarded response is
-/// disposed when the request completes rather than as soon as the next attempt begins — never
-/// leaked, but held for longer.
+/// <strong>Response disposal</strong> follows the pipeline you build, decided by
+/// <see cref="Pipeline{TResult}.MayRunAttemptsConcurrently"/>. If its attempts cannot overlap — a
+/// retry pipeline, say — a discarded response is disposed as soon as the next attempt begins,
+/// as on the standard handler. If they can — parallel or latency hedging, or a custom strategy —
+/// it is disposed when the request completes. Never leaked either way.
 /// </description></item>
 /// <item><description>
 /// <strong>Pipeline name</strong>: the <c>pipeline.name</c> telemetry tag is

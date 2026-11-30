@@ -223,7 +223,10 @@ public sealed class Pipeline : IDisposable, IAsyncDisposable
         // The context is caller-owned and may outlive this call, so release the terminal slot
         // when this call took it and finished synchronously. If it suspended, the slot is left
         // set; a later execution on this context then sees it occupied and takes the closure-based
-        // chain — correct, just without the #4 saving.
+        // chain — correct, just without the #4 saving. Clearing it on asynchronous completion
+        // would need an async wrapper, which allocates on every call that suspends — every real
+        // request through Resilion.Http's handler, which uses this method and returns the context
+        // to the pool (clearing the slot) anyway.
         var ownsSlot = context.ChainTerminal is null;
         var task = PipelineComponent.RunAsync(_component, ctx => action(state, ctx), context);
         if (ownsSlot && task.IsCompleted)

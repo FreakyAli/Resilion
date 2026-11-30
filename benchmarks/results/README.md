@@ -59,17 +59,16 @@ things changed, and it is worth separating them:
 through a real `IHttpClientFactory` graph with an in-memory primary handler, so no socket is
 touched and what remains is pipeline plus per-request bookkeeping.
 
-Unlike the other tables on this page, this one is a **full run** (BenchmarkDotNet default job —
-full pilot/warmup/actual stages), not the `ShortRun` used above. To reproduce:
+This table is a `MediumRun` (`--job medium`: 2 launches × 15 iterations after 10 warmups), not a
+`ShortRun`. To reproduce:
 
 ```bash
-dotnet run -c Release --project benchmarks/Resilion.Benchmarks -- --filter '*HttpResilience*'
+dotnet run -c Release -f net8.0 --project benchmarks/Resilion.Benchmarks -- --filter '*HttpResilience*' --job medium
 ```
 
-Drop `-- --filter ...` to run the entire suite. At three iterations (`--job short`) the error bars
-were ±25% and could not separate the two libraries; here the relative error ranges from **0.37% to
-1.50%** per row (widest on Polly's retry arm), which is what makes the differences below separable
-at all.
+At three iterations (`--job short`) the error bars were ±25% and could not separate the two
+libraries; here the relative error ranges from **0.36% to 2.09%** per row (widest on Resilion's
+happy path), which is what makes the differences below separable at all.
 
 | Benchmark | Mean | Allocated |
 |-----------|-----:|----------:|
@@ -205,7 +204,20 @@ any in-flight async work has.
 ## Pre-composed chain (future-plans #4)
 
 Before and after the strategy chain stopped allocating a closure per strategy per call. Same
-machine, same filters, `--job medium`, back to back:
+machine (the one at the top of this page; .NET 8.0.11, BenchmarkDotNet 0.14.0), back to back, the
+same command for both:
+
+```bash
+dotnet run -c Release -f net8.0 --project benchmarks/Resilion.Benchmarks -- --job medium --filter \
+  '*PipelineOverheadBenchmarks*' '*HttpResilienceHandlerBenchmarks*' \
+  '*RetryLoopBenchmarks.*HappyPath*' '*RetryLoopBenchmarks.Typed_*' '*HttpLatencyBenchmarks*'
+```
+
+**Before** ran on a copy of the tree immediately before the change, on top of `a217d9f`; **after**
+on the tree committed as `ff0e2e5`, with the full test suite passing. Both reports, with every
+statistic BenchmarkDotNet records, are in [`precomposed-chain/`](precomposed-chain/). They predate
+`HttpLatencyBenchmarks`' per-workload baselines, so their 64-in-flight ratio column is against the
+sequential bare client; the means and allocations are unaffected.
 
 | Benchmark | Before | After |
 |-----------|-------:|------:|
@@ -242,7 +254,8 @@ The CTS + timer pair is **43%** of a timeout-only pipeline's bytes on the happy 
 
 `LockPrimitiveBenchmarks` compares `lock(object)` with .NET 9's `System.Threading.Lock` on a
 standalone copy of `SlidingWindow.RecordAndGetRatio`, 64,000 operations split across 1–64
-persistent threads (`--job medium`, net9.0):
+persistent threads (`--job medium`, net9.0; run with
+`BenchNet9=true dotnet run -c Release -f net9.0 --project benchmarks/Resilion.Benchmarks -- --filter '*LockPrimitiveBenchmarks*' --job medium`):
 
 | Threads | `lock(object)` | `System.Threading.Lock` | Ratio |
 |--------:|---------------:|------------------------:|------:|

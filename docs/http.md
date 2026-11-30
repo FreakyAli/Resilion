@@ -216,8 +216,8 @@ undisposed response holds its connection, so without this a retry-heavy client e
 *When* depends on the pipeline, and is decided by asking it
 (`Pipeline.MayRunAttemptsConcurrently`). If its attempts can never overlap — retry, the standard
 pipeline, sequential hedging, anything built only from built-in strategies other than parallel or
-latency hedging — a discarded response is disposed as soon as the next attempt starts, so it does
-not hold its connection through the backoff. If they can — parallel or latency hedging, or a
+latency hedging — a discarded response is disposed as soon as the next attempt starts. That is after the retry
+delay, so it still holds its connection through the backoff, but not through the attempts after. If they can — parallel or latency hedging, or a
 custom strategy the library cannot inspect — disposal waits until the call completes, since
 another attempt may still be reading. Nothing leaks either way.
 

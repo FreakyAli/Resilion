@@ -82,9 +82,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fails the build
 - Decision benchmarks: `HttpLatencyBenchmarks` (handlers at ~1 ms latency, sequential and 64 in
   flight), `TimeoutAllocationBenchmarks`, `LockPrimitiveBenchmarks` (net9.0, opt in with
-  `BenchNet9=true`) and `CircuitBreakerContentionBenchmarks` — the suite's first concurrent
+  the `BenchNet9=true` environment variable) and `CircuitBreakerContentionBenchmarks` — the suite's first concurrent
   benchmarks. Under realistic latency Resilion's standard handler allocates **less** than Polly's
-  (4.34 KB vs 5.37 KB per in-flight call), the reverse of the zero-latency figures. Multi-targeting
+  (3.94 KB vs 5.37 KB per in-flight call; 4.34 KB before the strategy-chain change below), the reverse of the zero-latency figures. Multi-targeting
   net9.0 for `System.Threading.Lock` was evaluated against a gate agreed in advance and rejected;
   see `benchmarks/results/README.md`
 
@@ -104,8 +104,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The strategy chain no longer allocates per strategy per call.** Each strategy received a
   closure, `ctx => _next.ExecuteAsync(callback, ctx)`, built on every execution, so a pipeline of
   N strategies cost N closures and N delegates per call, ~96 bytes each. Components now build their
-  "next" delegate once and read your callback from an internal slot on the context, so a pipeline
-  of built-in strategies costs the same per call with one strategy or five. Custom strategies,
+  "next" delegate once and read your callback from an internal slot on the context, so the chain
+  itself adds nothing per strategy: adding a built-in strategy adds only what that strategy needs
+  (a timeout's cancellation source and timer, say), and a retry or circuit breaker adds nothing. Custom strategies,
   pipelines composed with `AddPipeline`, and a second execution on a context already in use keep
   the old closure path, which is the safe fallback in each case. Measured before and after on the same machine: the standard HTTP handler allocates 1,832 B per call instead of 2,240 B, and 2,376 B instead of 2,952 B when a retry fires, which is also 7% faster; a typed retry allocates 96 B instead of 192 B. One shape got slower: an untyped four-strategy pipeline is ~4% slower (477 to 498 ns) while allocating 26% less, the cost of a per-call type check on its cached delegate. Numbers in `benchmarks/results/README.md`
 - **Synchronous delays honour the pipeline's `TimeProvider`.** Sync retry backoff and sync chaos

@@ -93,8 +93,8 @@ registration for two plus an extra source. Benchmark it before assuming it wins.
 Each strategy used to receive a closure, `ctx => _next.ExecuteAsync(callback, ctx)`, built per
 call, so N strategies cost N closures plus N delegates, about 96 bytes each. The chain is now
 pre-composed: every component builds its "next" delegate once and reads the user's callback from
-an internal slot on the context. A pipeline of built-in strategies allocates the same per call
-whether it holds one strategy or five. See
+an internal slot on the context. The chain itself now adds nothing per strategy; what remains is
+per call, plus whatever an individual strategy needs, such as the timeout costs described above. See
 [architecture.md](architecture.md#per-call-pipeline-overhead-the-pre-composed-chain) for how, and
 for the rules that keep the slot safe.
 

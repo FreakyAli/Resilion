@@ -136,11 +136,12 @@ The Timeout strategy allocates one `CancellationTokenSource` per execution.
 `CancellationTokenSource.TryReset()` (since .NET 6) enables pooling — reset and reuse instead of
 allocating.
 
-**The missing measurement**
+**What is still unmeasured**
 
-There is no isolated timeout benchmark at all. Add a `TimeoutAllocationBenchmarks` with (a) `AddTimeout`
-alone on the happy path where the timeout never fires, and (b) the same where it **does** fire — the
-case where `TryReset()` returns `false` and pooling yields nothing.
+`TimeoutAllocationBenchmarks` covers the happy path, the firing path and the CTS + `ITimer` pair
+alone (numbers above). What it cannot measure is the saving itself: bytes/op and wall-clock with a
+pooled pair, on both paths — the firing path being where `TryReset()` returns `false` and pooling
+yields nothing. That needs the prototype.
 
 **Decision rule:** implement pooling only if the CTS + `ITimer` pair is **> 25%** of total bytes/op for
 a timeout-only pipeline **and** pooling removes **>= 20%** of bytes/op with no wall-clock regression.

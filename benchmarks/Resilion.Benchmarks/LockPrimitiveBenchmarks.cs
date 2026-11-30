@@ -9,7 +9,10 @@ namespace Resilion.Benchmarks;
 /// callers. Does not reference the library, so it measures the primitive and nothing else.
 /// </summary>
 /// <remarks>
-/// Run on net9.0 with <c>-p:BenchNet9=true -f net9.0</c>; on net8.0 only the Monitor arm exists.
+/// Run on net9.0 with the environment variable, not an MSBuild property, so BenchmarkDotNet's
+/// child build sees it too: <c>BenchNet9=true dotnet run -c Release -f net9.0 --project
+/// benchmarks/Resilion.Benchmarks -- --filter '*LockPrimitiveBenchmarks*' --job medium</c>. On
+/// net8.0 only the Monitor arm exists.
 /// Decision rule, fixed before measuring: proceed only if at Threads &gt;= 16 Lock is &gt;= 5%
 /// faster with non-overlapping confidence intervals, AND at 1 and 4 threads it is not more than
 /// 2% slower (a veto).
