@@ -149,6 +149,51 @@ public class PipelineReloadTests
     }
 
     [Fact]
+    public void OnPipelineReplaced_Throws_IsIsolatedAndTracedWithKeyAndResultType()
+    {
+        // Must reach a trace listener in Release builds too — Debug.WriteLine would be compiled out.
+        var key = "traced-" + Guid.NewGuid().ToString("N");
+        var listener = new CapturingTraceListener();
+        System.Diagnostics.Trace.Listeners.Add(listener);
+        try
+        {
+            var registry = new ResiliencePipelineRegistry<string>
+            {
+                OnPipelineReplaced = _ => throw new InvalidOperationException("callback failed"),
+            };
+            registry.RegisterPipeline<int>(key, b => b.AddTimeout(TimeSpan.FromSeconds(1)));
+            registry.GetPipeline<int>(key);
+
+            Assert.True(registry.InvalidatePipeline<int>(key));   // does not throw
+
+            var message = Assert.Single(listener.Messages, m => m.Contains(key));
+            Assert.Contains(typeof(int).FullName!, message);
+            Assert.Contains("callback failed", message);
+        }
+        finally
+        {
+            System.Diagnostics.Trace.Listeners.Remove(listener);
+        }
+    }
+
+    private sealed class CapturingTraceListener : System.Diagnostics.TraceListener
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _messages = new();
+
+        internal IReadOnlyCollection<string> Messages => _messages.ToArray();
+
+        public override void Write(string? message) { }
+
+        public override void WriteLine(string? message)
+        {
+            if (message is not null)
+            {
+                _messages.Enqueue(message);
+            }
+        }
+    }
+
+    [Fact]
     public void OnPipelineReplaced_ReceivesKeyResultTypeAndOldPipeline()
     {
         PipelineReplacedArgs<string>? seen = null;
@@ -298,8 +343,67 @@ public class PipelineReloadTests
         Assert.Equal(8, attempts); // 1 initial + 7 retries
     }
 
+    /// <summary>
+    /// A monitor whose change subscription reports whether it was disposed.
+    /// </summary>
+    private sealed class RecordingOptionsMonitor : IOptionsMonitor<RetryOptions>
+    {
+        private readonly List<Action<RetryOptions, string?>> _listeners = [];
+
+        internal bool SubscriptionDisposed { get; private set; }
+
+        public RetryOptions CurrentValue { get; } = new();
+
+        public RetryOptions Get(string? name) => CurrentValue;
+
+        public IDisposable OnChange(Action<RetryOptions, string?> listener)
+        {
+            _listeners.Add(listener);
+            return new Subscription(this);
+        }
+
+        internal void Notify(string? name)
+        {
+            foreach (var listener in _listeners.ToArray())
+            {
+                listener(CurrentValue, name);
+            }
+        }
+
+        private sealed class Subscription : IDisposable
+        {
+            private readonly RecordingOptionsMonitor _owner;
+
+            internal Subscription(RecordingOptionsMonitor owner) => _owner = owner;
+
+            public void Dispose() => _owner.SubscriptionDisposed = true;
+        }
+    }
+
     [Fact]
     public void RegistryDispose_DisposesReloadSubscriptions()
+    {
+        // Asserting the subscription is actually disposed, not merely that teardown doesn't throw:
+        // the previous version of this test passed with AddReloadSubscription deleted entirely.
+        var monitor = new RecordingOptionsMonitor();
+        var services = new ServiceCollection();
+        services.AddSingleton<IOptionsMonitor<RetryOptions>>(monitor);
+        services.AddResiliencePipeline<RetryOptions>("api", (b, o) => b.AddRetry(
+            new RetryStrategyOptions { MaxRetryAttempts = o.MaxRetryAttempts }));
+
+        using var provider = services.BuildServiceProvider();
+        var registry = provider.GetRequiredService<ResiliencePipelineRegistry<string>>();
+        _ = registry.GetPipeline("api");
+
+        Assert.False(monitor.SubscriptionDisposed);
+
+        registry.Dispose();
+
+        Assert.True(monitor.SubscriptionDisposed);
+    }
+
+    [Fact]
+    public void RegistryDispose_ThenOptionsChange_DoesNotThrow()
     {
         var (provider, config) = BuildProvider(s =>
             s.AddResiliencePipeline<RetryOptions>("api", (b, o) => b.AddRetry(
@@ -313,6 +417,37 @@ public class PipelineReloadTests
         // A change arriving after teardown must not throw out of the notification callback.
         SetAttempts(config, "5");
         provider.Dispose();
+    }
+
+    [Fact]
+    public void OptionsChange_ForADifferentNamedInstance_DoesNotInvalidate()
+    {
+        // OnChange fires for every named instance of TOptions, so without filtering on the
+        // changed name a pipeline bound to "fast" rebuilds whenever any other name changes.
+        var monitor = new RecordingOptionsMonitor();
+        var builds = 0;
+
+        var services = new ServiceCollection();
+        services.AddSingleton<IOptionsMonitor<RetryOptions>>(monitor);
+        services.AddResiliencePipeline<RetryOptions>("api", "fast", (b, o) =>
+        {
+            builds++;
+            b.AddRetry(new RetryStrategyOptions { MaxRetryAttempts = o.MaxRetryAttempts });
+        });
+
+        using var provider = services.BuildServiceProvider();
+        var registry = provider.GetRequiredService<ResiliencePipelineRegistry<string>>();
+
+        _ = registry.GetPipeline("api");
+        Assert.Equal(1, builds);
+
+        monitor.Notify("slow");               // a different named instance
+        _ = registry.GetPipeline("api");
+        Assert.Equal(1, builds);              // not rebuilt
+
+        monitor.Notify("fast");               // ours
+        _ = registry.GetPipeline("api");
+        Assert.Equal(2, builds);
     }
 
     [Fact]

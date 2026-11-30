@@ -117,6 +117,40 @@ internal static class OrderingValidator
             }
         }
 
+        // Warning 4: Chaos strategies must be innermost. A chaos strategy placed outside a Retry
+        // injects its fault before Retry can see it, so the retry never observes the failure and
+        // the chaos run silently tests nothing — the worst outcome for a chaos experiment, since
+        // it looks like a pass. A warning rather than an error because stacking several chaos
+        // strategies innermost is legitimate, and a deliberate mid-pipeline injection (chaos
+        // between an outer and an inner pipeline via AddPipeline) is conceivable.
+        if (positions.TryGetValue(StrategyType.Chaos, out var chaosPositions))
+        {
+            // A chaos strategy is innermost when no non-chaos strategy comes after it, so compare
+            // against the last non-chaos position. Deriving a boundary from the chaos count
+            // instead misses [Chaos, Chaos, Retry]: position 1 falls inside it, yet Retry is
+            // inside position 1.
+            var lastNonChaos = -1;
+            for (var i = strategies.Count - 1; i >= 0; i--)
+            {
+                if (strategies[i] != StrategyType.Chaos)
+                {
+                    lastNonChaos = i;
+                    break;
+                }
+            }
+
+            foreach (var chaosPos in chaosPositions)
+            {
+                if (chaosPos < lastNonChaos)
+                {
+                    warnings.Add(
+                        "Chaos strategy at position " + chaosPos + " is not innermost. Strategies " +
+                        "added after it will not observe the injected chaos, so they are not " +
+                        "actually being tested. Chaos strategies should be added last.");
+                }
+            }
+        }
+
         return new OrderingValidationResult(errors, warnings);
     }
 }
