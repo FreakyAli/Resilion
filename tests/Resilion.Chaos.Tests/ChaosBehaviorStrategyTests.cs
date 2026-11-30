@@ -92,10 +92,74 @@ public class ChaosBehaviorStrategyTests
     }
 
     [Fact]
+    public async Task Async_BehaviorThrowsOnce_OuterRetryRecovers()
+    {
+        // A throwing behavior must surface as a failed outcome, not a thrown exception: Retry
+        // reasons over outcomes and would otherwise never see the failure.
+        var behaviorCalls = 0;
+        var callbackCalls = 0;
+        var pipeline = Pipeline.Create(b => b
+            .AddRetry(new RetryStrategyOptions { MaxRetryAttempts = 2, Delay = RetryDelay.Constant(TimeSpan.Zero) })
+            .AddChaosBehavior(new ChaosBehaviorStrategyOptions
+            {
+                InjectionRate = 1.0,
+                Randomizer = () => 0.0,
+                Behavior = _ => ++behaviorCalls == 1 ? throw new InvalidOperationException("boom") : default,
+            }));
+
+        var result = await pipeline.ExecuteAsync(ct => { callbackCalls++; return new ValueTask<string>("real"); });
+
+        Assert.Equal("real", result);
+        Assert.Equal(2, behaviorCalls);
+        Assert.Equal(1, callbackCalls);
+    }
+
+    [Fact]
+    public void Sync_BehaviorThrowsOnce_OuterRetryRecovers()
+    {
+        var behaviorCalls = 0;
+        var callbackCalls = 0;
+        var pipeline = Pipeline.Create(b => b
+            .AddRetry(new RetryStrategyOptions { MaxRetryAttempts = 2, Delay = RetryDelay.Constant(TimeSpan.Zero) })
+            .AddChaosBehavior(new ChaosBehaviorStrategyOptions
+            {
+                InjectionRate = 1.0,
+                Randomizer = () => 0.0,
+                Behavior = _ => ++behaviorCalls == 1 ? throw new InvalidOperationException("boom") : default,
+            }));
+
+        Assert.Equal("real", pipeline.Execute(ct => { callbackCalls++; return "real"; }));
+        Assert.Equal(2, behaviorCalls);
+        Assert.Equal(1, callbackCalls);
+    }
+
+    [Fact]
+    public async Task Async_OnBehaviorInjectedThrows_IsNotCapturedAsAnInjectedFault()
+    {
+        // The observer's failure must not be mistaken for chaos and retried.
+        var callbackCalls = 0;
+        var pipeline = Pipeline.Create(b => b
+            .AddRetry(new RetryStrategyOptions { MaxRetryAttempts = 2, Delay = RetryDelay.Constant(TimeSpan.Zero) })
+            .AddChaosBehavior(new ChaosBehaviorStrategyOptions
+            {
+                InjectionRate = 1.0,
+                Randomizer = () => 0.0,
+                Behavior = _ => default,
+                OnBehaviorInjected = _ => throw new InvalidOperationException("observer"),
+            }));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            async () => await pipeline.ExecuteAsync(ct => { callbackCalls++; return new ValueTask<string>("real"); }));
+
+        Assert.Equal("observer", ex.Message);
+        Assert.Equal(0, callbackCalls);
+    }
+
+    [Fact]
     public async Task Async_BehaviorThrows_ExceptionPropagates()
     {
-        // Deliberately not caught by the strategy: a behavior that throws is a fault the
-        // pipeline is supposed to see.
+        // Standalone, the failed outcome is rethrown by the pipeline, so the caller still sees
+        // the behavior's exception.
         var pipeline = Pipeline.Create(b => b.AddChaosBehavior(new ChaosBehaviorStrategyOptions
         {
             InjectionRate = 1.0,

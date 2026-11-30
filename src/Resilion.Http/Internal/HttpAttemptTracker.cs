@@ -11,9 +11,10 @@ namespace Resilion.Http.Internal;
 /// each iteration, and hedging returns the first success and abandons the rest. An undisposed
 /// response holds its connection, so under retry-heavy traffic this exhausts the pool.
 /// <para>
-/// This cannot be done with <c>OnRetry</c>, because <c>ResilienceEventHandler</c>'s invocation is
-/// internal to Resilion — a user-supplied handler can only be replaced, not wrapped — so the
-/// handler has to own disposal itself.
+/// This is not done by wrapping <c>OnRetry</c>. For a pipeline the caller builds with
+/// <c>AddResilienceHandler</c>, the handler never holds the strategy options it would need to wrap.
+/// Even where it does, <c>OnRetry</c> covers only retries, not hedged stragglers that answer after
+/// the handler has returned. So the handler owns disposal itself.
 /// </para>
 /// </remarks>
 internal sealed class HttpAttemptTracker

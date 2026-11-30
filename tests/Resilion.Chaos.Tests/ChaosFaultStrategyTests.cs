@@ -182,12 +182,15 @@ public class ChaosFaultStrategyTests
         => Assert.Throws<InvalidOperationException>(
             () => Pipeline.Create(b => b.AddChaosFault(new ChaosFaultStrategyOptions())));
 
-    [Fact]
-    public void Options_InjectionRateOutOfRange_ThrowsOnAdd()
+    [Theory]
+    [InlineData(1.5)]
+    [InlineData(-0.1)]
+    [InlineData(double.NaN)]   // fails both range comparisons, so needs its own check
+    public void Options_InjectionRateOutOfRange_ThrowsOnAdd(double rate)
         => Assert.Throws<InvalidOperationException>(
             () => Pipeline.Create(b => b.AddChaosFault(new ChaosFaultStrategyOptions
             {
-                InjectionRate = 1.5,
+                InjectionRate = rate,
                 Fault = new InvalidOperationException(),
             })));
 

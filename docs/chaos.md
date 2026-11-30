@@ -79,12 +79,14 @@ Injection is a coin flip, which would make every test statistical. `Randomizer` 
 of randomness so it isn't:
 
 ```csharp
-Randomizer = () => 0.0   // always inject
+Randomizer = () => 0.0   // always inject, while enabled and the rate is above zero
 Randomizer = () => 1.0   // never inject
 ```
 
-It is consulted on **every** decision with no short-circuit, so those two values hold at any
-configured rate. This is the supported way to test a chaos configuration, and it is the same idea
+The randomizer is **not consulted** when the strategy is disabled or the effective rate is zero.
+Nothing is injected in either case, whatever the randomizer would return. Otherwise it is consulted
+on **every** decision, with no short-circuit at a rate of `1.0`. So `() => 0.0` injects at any rate
+above zero, and `() => 1.0` never injects. This is the supported way to test a chaos configuration, and it is the same idea
 as `PipelineBuilder.TimeProvider` for time — without it, chaos strategies would be as untestable as
 a strategy that reads `TimeProvider.System` directly.
 
@@ -136,7 +138,7 @@ Fault = new HttpRequestException("chaos"),
 `Outcome<T>.FromException` captures with `ExceptionDispatchInfo`, so rethrowing one shared instance
 appends to its stack trace on every injection and the traces get progressively less readable.
 
-A A `FaultGenerator` returning `null` skips injection for that call, which lets a generator filter on
+A `FaultGenerator` returning `null` skips injection for that call, which lets a generator filter on
 the context. The injection counter is not incremented in that case — it counts injections, not
 decisions.
 
@@ -154,8 +156,10 @@ b.AddChaosBehavior(new ChaosBehaviorStrategyOptions
 `Behavior` is a `ResilienceEventHandler<ChaosGeneratorArgs>` — a delegate returning `ValueTask`,
 so a synchronous payload returns `default` and runs inline, and an `async` payload is awaited.
 
-An exception from `Behavior` is **not** caught — it propagates into the pipeline, which is usually
-the point.
+An exception from `Behavior` becomes the call's **failed outcome**, as an injected fault does. The
+rest of the pipeline is skipped, and outer strategies see the failure: an outer retry retries it.
+With nothing outside to handle it, the pipeline rethrows it to the caller. An exception from
+`OnBehaviorInjected` is not treated as an injected fault. It propagates as a bug in the observer.
 
 ## Telemetry
 

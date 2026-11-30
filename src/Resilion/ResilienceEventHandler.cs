@@ -65,6 +65,18 @@ internal static class ResilienceEventHandlerExtensions
     /// </remarks>
     internal static void InvokeSync<TArgs>(this ResilienceEventHandler<TArgs> handler, TArgs args)
     {
+        // With no SynchronizationContext, an await captures TaskScheduler.Current when it is not
+        // the default — so under a custom scheduler (a single-threaded or exclusive one) the
+        // handler's continuation is queued to the scheduler whose thread is blocked right here.
+        // Clearing the context cannot help, since the scheduler is ambient task state. Running
+        // the handler on the pool makes Default its scheduler. The default-scheduler case — the
+        // overwhelming majority — keeps the inline path below.
+        if (TaskScheduler.Current != TaskScheduler.Default)
+        {
+            InvokeOnThreadPool(handler, args);
+            return;
+        }
+
         var previous = SynchronizationContext.Current;
         if (previous is null)
         {
@@ -98,4 +110,10 @@ internal static class ResilienceEventHandlerExtensions
             SynchronizationContext.SetSynchronizationContext(previous);
         }
     }
+
+    // A separate method so its closure is allocated only on this path: a lambda capturing
+    // InvokeSync's parameters would allocate its display class on every call, at method entry,
+    // including the zero-allocation inline path.
+    private static void InvokeOnThreadPool<TArgs>(ResilienceEventHandler<TArgs> handler, TArgs args)
+        => Task.Run(() => handler(args).AsTask()).GetAwaiter().GetResult();
 }

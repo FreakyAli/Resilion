@@ -125,12 +125,23 @@ internal static class OrderingValidator
         // between an outer and an inner pipeline via AddPipeline) is conceivable.
         if (positions.TryGetValue(StrategyType.Chaos, out var chaosPositions))
         {
-            // Chaos entries are innermost exactly when they occupy the final `chaosPositions.Count`
-            // slots, so anything before that boundary has a non-chaos strategy inside it.
-            var innermostBoundary = strategies.Count - chaosPositions.Count;
+            // A chaos strategy is innermost when no non-chaos strategy comes after it, so compare
+            // against the last non-chaos position. Deriving a boundary from the chaos count
+            // instead misses [Chaos, Chaos, Retry]: position 1 falls inside it, yet Retry is
+            // inside position 1.
+            var lastNonChaos = -1;
+            for (var i = strategies.Count - 1; i >= 0; i--)
+            {
+                if (strategies[i] != StrategyType.Chaos)
+                {
+                    lastNonChaos = i;
+                    break;
+                }
+            }
+
             foreach (var chaosPos in chaosPositions)
             {
-                if (chaosPos < innermostBoundary)
+                if (chaosPos < lastNonChaos)
                 {
                     warnings.Add(
                         "Chaos strategy at position " + chaosPos + " is not innermost. Strategies " +

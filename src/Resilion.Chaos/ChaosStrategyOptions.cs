@@ -63,19 +63,24 @@ public abstract record ChaosStrategyOptions
     /// <c>PipelineBuilder.TimeProvider</c> — you could only assert on injection statistically.
     /// </para>
     /// <code>
-    /// Randomizer = () =&gt; 0.0   // always inject
+    /// Randomizer = () =&gt; 0.0   // always inject, while enabled and the rate is above zero
     /// Randomizer = () =&gt; 1.0   // never inject
     /// </code>
     /// <para>
-    /// It is consulted on every decision with no short-circuit, so those two values hold
-    /// regardless of the configured rate.
+    /// It is not consulted when the strategy is disabled or the effective (clamped) rate is zero:
+    /// nothing is injected then, whatever it would return. Otherwise it is consulted on every
+    /// decision with no short-circuit at a rate of <c>1.0</c>, so <c>() =&gt; 0.0</c> injects at any
+    /// rate above zero and <c>() =&gt; 1.0</c> never injects.
     /// </para>
     /// </remarks>
     public Func<double>? Randomizer { get; init; }
 
     private protected void ValidateShared()
     {
-        if (InjectionRateGenerator is null && (InjectionRate < 0.0 || InjectionRate > 1.0))
+        // NaN fails both comparisons, so it is checked explicitly: otherwise it would pass here and
+        // then never inject, since no randomizer value is less than NaN.
+        if (InjectionRateGenerator is null
+            && (double.IsNaN(InjectionRate) || InjectionRate < 0.0 || InjectionRate > 1.0))
         {
             throw new InvalidOperationException(
                 $"InjectionRate must be between 0.0 and 1.0 inclusive, but was {InjectionRate}. " +
@@ -105,8 +110,8 @@ internal static class ChaosDecision
             return false;
         }
 
-        // No short-circuit at rate >= 1.0: the randomizer is consulted on every decision so that
-        // Randomizer = () => 1.0 reliably means "never inject" at any configured rate.
+        // No short-circuit at rate >= 1.0: once enabled with a non-zero rate, the randomizer is
+        // consulted on every decision so that Randomizer = () => 1.0 reliably means "never inject".
         return (options.Randomizer ?? Random.Shared.NextDouble)() < rate;
     }
 

@@ -19,10 +19,21 @@ internal sealed class ChaosBehaviorStrategy : Strategy
         {
             ChaosDecision.RecordInjection(StrategyName, context);
 
-            // Not wrapped in try/catch: a behavior that throws is a fault the pipeline should
-            // see, which is the whole point of injecting it.
-            await _options.Behavior!(new ChaosGeneratorArgs(context)).ConfigureAwait(context.ContinueOnCapturedContext);
+            // A behavior that throws is a fault the pipeline should see, so it is returned as a
+            // failed outcome rather than thrown: strategies pass failures as data, and a thrown
+            // exception would skip an outer retry entirely. Standalone, the pipeline rethrows it
+            // via ThrowIfFailed, exactly as before.
+            try
+            {
+                await _options.Behavior!(new ChaosGeneratorArgs(context)).ConfigureAwait(context.ContinueOnCapturedContext);
+            }
+            catch (Exception ex)
+            {
+                return Outcome<TResult>.FromException(ex);
+            }
 
+            // Outside the try on purpose: a failing event handler is a bug in the caller's
+            // observer, not an injected fault, and must not be mistaken for one.
             if (_options.OnBehaviorInjected is { } handler)
             {
                 await handler(new OnChaosBehaviorArgs(context)).ConfigureAwait(context.ContinueOnCapturedContext);
@@ -42,8 +53,16 @@ internal sealed class ChaosBehaviorStrategy : Strategy
 
             // InvokeSync, not Behavior.Invoke: the latter is the delegate's own Invoke, which
             // fires the payload and silently discards the returned ValueTask, so an async
-            // behavior would never be awaited on this path.
-            _options.Behavior!.InvokeSync(new ChaosGeneratorArgs(context));
+            // behavior would never be awaited on this path. Failures become an outcome for the
+            // same reason as on the async path.
+            try
+            {
+                _options.Behavior!.InvokeSync(new ChaosGeneratorArgs(context));
+            }
+            catch (Exception ex)
+            {
+                return Outcome<TResult>.FromException(ex);
+            }
 
             if (_options.OnBehaviorInjected is { } handler)
             {

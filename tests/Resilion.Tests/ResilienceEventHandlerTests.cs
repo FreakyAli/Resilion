@@ -215,6 +215,34 @@ public class ResilienceEventHandlerTests
     }
 
     [Fact]
+    public async Task InvokeSync_AsyncHandlerUnderNonDefaultTaskScheduler_DoesNotDeadlock()
+    {
+        // No SynchronizationContext here, so clearing one cannot help: the handler's await
+        // captures TaskScheduler.Current instead. The exclusive scheduler runs one task at a
+        // time and that slot is taken by the task blocked inside InvokeSync, so a continuation
+        // queued to it could never run.
+        var exclusive = new ConcurrentExclusiveSchedulerPair().ExclusiveScheduler;
+        var captured = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        ResilienceEventHandler<TestEvent> handler = async e =>
+        {
+            await Task.Yield();
+            captured.TrySetResult(e.Message);
+        };
+
+        var run = Task.Factory.StartNew(
+            () => handler.InvokeSync(new TestEvent("no deadlock")),
+            CancellationToken.None,
+            TaskCreationOptions.None,
+            exclusive);
+
+        var finished = await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(10)));
+        Assert.Same(run, finished);
+        await run;
+        Assert.Equal("no deadlock", await captured.Task);
+    }
+
+    [Fact]
     public void InvokeSync_RestoresTheAmbientSynchronizationContext()
     {
         var context = new DeadEndSynchronizationContext();

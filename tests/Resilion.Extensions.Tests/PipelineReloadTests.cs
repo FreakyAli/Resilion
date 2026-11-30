@@ -149,6 +149,51 @@ public class PipelineReloadTests
     }
 
     [Fact]
+    public void OnPipelineReplaced_Throws_IsIsolatedAndTracedWithKeyAndResultType()
+    {
+        // Must reach a trace listener in Release builds too — Debug.WriteLine would be compiled out.
+        var key = "traced-" + Guid.NewGuid().ToString("N");
+        var listener = new CapturingTraceListener();
+        System.Diagnostics.Trace.Listeners.Add(listener);
+        try
+        {
+            var registry = new ResiliencePipelineRegistry<string>
+            {
+                OnPipelineReplaced = _ => throw new InvalidOperationException("callback failed"),
+            };
+            registry.RegisterPipeline<int>(key, b => b.AddTimeout(TimeSpan.FromSeconds(1)));
+            registry.GetPipeline<int>(key);
+
+            Assert.True(registry.InvalidatePipeline<int>(key));   // does not throw
+
+            var message = Assert.Single(listener.Messages, m => m.Contains(key));
+            Assert.Contains(typeof(int).FullName!, message);
+            Assert.Contains("callback failed", message);
+        }
+        finally
+        {
+            System.Diagnostics.Trace.Listeners.Remove(listener);
+        }
+    }
+
+    private sealed class CapturingTraceListener : System.Diagnostics.TraceListener
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _messages = new();
+
+        internal IReadOnlyCollection<string> Messages => _messages.ToArray();
+
+        public override void Write(string? message) { }
+
+        public override void WriteLine(string? message)
+        {
+            if (message is not null)
+            {
+                _messages.Enqueue(message);
+            }
+        }
+    }
+
+    [Fact]
     public void OnPipelineReplaced_ReceivesKeyResultTypeAndOldPipeline()
     {
         PipelineReplacedArgs<string>? seen = null;

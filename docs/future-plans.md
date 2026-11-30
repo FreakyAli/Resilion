@@ -37,7 +37,7 @@ entry without a row here — is a bug in this file; see CONTRIBUTING.md § Futur
 |---|------|----------|------|--------|--------|--------|
 | 63 | Outcome-aware retry delay (blocks Retry-After) | P1 | Feature | post-1.0 | Medium | Open |
 | 4 | Per-call delegate allocation in pipeline chain | P1 | Improvement | post-1.0 | High | Open |
-| 64 | Composable event handlers | P2 | Improvement | unscheduled | Medium | Open |
+| 64 | Synchronous handler invocation is internal | P2 | Improvement | unscheduled | Low | Open |
 | 65 | Registry factory with IServiceProvider | P2 | Improvement | unscheduled | Low | Open |
 | 66 | Synchronous ExecuteOutcome | P3 | Feature | unscheduled | Medium | Open |
 | 27 | Retry typed/untyped strategy duplication (4 loops) | P1 | Improvement | post-1.0 | Medium | Open |
@@ -548,20 +548,39 @@ cancellation.
 
 ---
 
-### 64. Composable Event Handlers
+### 64. Synchronous Handler Invocation Is Internal
 
 **Status:** Open
 **Type:** Improvement
 **Target:** unscheduled
-**Verified:** 2026-10-23 — `grep -n 'internal.*Invoke' src/Resilion/ResilienceEventHandler.cs`.
+**Verified:** 2026-11-30 — `grep -n 'public delegate\|internal static void InvokeSync' src/Resilion/ResilienceEventHandler.cs`
+→ the handler is a `public delegate`; only the `InvokeSync` helper is `internal`.
 
 **Why**
 
-`ResilienceEventHandler<TArgs>`'s invocation is internal, so an out-of-package strategy or handler
-can only *replace* a user's `OnRetry`, never wrap it. `Resilion.Http` wanted to hook retry for
-response disposal and could not, which is why it carries its own attempt tracker instead.
+An earlier version of this entry said a user's `OnRetry` could only be *replaced*, never wrapped.
+That stopped being true when `ResilienceEventHandler<TArgs>` became a public delegate (#62).
+Anyone can now wrap a user handler and await it:
 
-Any future package wanting to observe a user-supplied callback hits the same wall.
+```csharp
+var user = options.OnRetry;
+options = options with { OnRetry = async e => { Observe(e); if (user is { } u) await u(e); } };
+```
+
+The remaining gap is on the **synchronous** path. `InvokeSync` is internal, and it is what runs a
+handler to completion on a blocked thread without deadlocking: it clears the
+`SynchronizationContext` and leaves a non-default `TaskScheduler` before blocking. An
+out-of-package custom strategy that invokes a user handler from its own `Execute` has to duplicate
+that handling, or it deadlocks under WPF, WinForms or a custom scheduler.
+
+`Resilion.Http`'s `HttpAttemptTracker` is **not** an example of this limit. It disposes responses
+from losing attempts, including hedged stragglers that answer after the handler returns. `OnRetry`
+never sees those stragglers. For a pipeline passed to `AddResilienceHandler`, the handler never
+holds the options it would need to wrap. So the tracker would exist either way.
+
+**Fix:** expose `InvokeSync` publicly, as an extension on the delegate. **Public API: one method.**
+
+**Effort:** Low.
 
 ---
 

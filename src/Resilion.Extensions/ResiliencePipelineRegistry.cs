@@ -233,9 +233,13 @@ public sealed class ResiliencePipelineRegistry<TKey> : IPipelineProvider<TKey>, 
         catch (Exception ex)
         {
             // Prevent a callback exception from propagating into the options monitor's listener
-            // loop and interrupting pipeline reload. Report via Debug so it is visible in
-            // diagnostics without affecting production control flow.
-            System.Diagnostics.Debug.WriteLine($"[Resilion] OnPipelineReplaced callback threw: {ex}");
+            // loop and interrupting pipeline reload. Reported via Trace, not Debug: Debug.WriteLine
+            // is [Conditional("DEBUG")] and compiled out of the shipped Release assembly, while
+            // TRACE is defined in Release builds, so this reaches any configured trace listener.
+            var resultType = args.ResultType?.FullName ?? "(non-generic)";
+            System.Diagnostics.Trace.TraceError(
+                $"[Resilion] OnPipelineReplaced callback threw for pipeline '{args.Key}' " +
+                $"(result type {resultType}): {ex}");
         }
     }
 

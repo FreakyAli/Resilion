@@ -332,6 +332,25 @@ public class OrderingValidatorTests
     }
 
     [Fact]
+    public void LeadingChaosBlock_WarnsForEveryChaosStrategyOutsideANonChaosOne()
+    {
+        // Both chaos strategies have Retry inside them. A boundary derived from the chaos count
+        // (Count - 2 = 1) would wrongly treat position 1 as innermost.
+        var strategies = new List<StrategyType>
+        {
+            StrategyType.Chaos,
+            StrategyType.Chaos,
+            StrategyType.Retry,
+        };
+
+        var result = OrderingValidator.Validate(strategies);
+        var warnings = result.Warnings.Where(w => w.Contains("not innermost")).ToList();
+        Assert.Equal(2, warnings.Count);
+        Assert.Contains(warnings, w => w.Contains("position 0"));
+        Assert.Contains(warnings, w => w.Contains("position 1"));
+    }
+
+    [Fact]
     public void ChaosNotInnermost_IsWarningNotError()
     {
         // Deliberately advisory: a mid-pipeline injection between an outer and an inner pipeline

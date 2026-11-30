@@ -105,9 +105,10 @@ _No changes yet._
     run — silent and positive — so it is diagnosed rather than left to be discovered. A warning
     rather than an error, because stacking several chaos strategies at the end is legitimate
   - **`Randomizer` is the supported test seam**, not polish: injection is a coin flip, so without
-    it every assertion about chaos would be statistical. `() => 0.0` always injects, `() => 1.0`
-    never does, and the randomizer is consulted on every decision with no short-circuit so those
-    hold at any configured rate
+    it every assertion about chaos would be statistical. `() => 1.0` never injects, and
+    `() => 0.0` injects whenever the strategy is enabled and its rate is above zero. The
+    randomizer is not consulted when the strategy is disabled or the rate is zero. Otherwise it is
+    consulted on every decision, with no short-circuit at a rate of `1.0`
   - `AddChaosLatency` takes `builder.TimeProvider`, so `FakeTimeProvider` drives injected delays.
     The synchronous path waits on `CancellationToken.WaitHandle` and cannot be driven by a fake
     clock — the same limitation as synchronous retry delays, documented on both
