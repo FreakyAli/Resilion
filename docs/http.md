@@ -46,6 +46,36 @@ o.Retry = new RetryStrategyOptions<HttpResponseMessage> { MaxRetryAttempts = 5 }
 
 Set `ShouldHandle` explicitly to override that — including to handle exceptions only.
 
+## Retry-After
+
+The standard handler honours a `Retry-After` header on any response it retries — typically 429
+and 503. `Retry-After: 120` waits 120 seconds; an HTTP-date waits until that time, measured
+against the response's own `Date` header when it has one so client/server clock skew cancels
+out. The wait is used exactly, without jitter. A response without the header falls back to the
+configured exponential backoff.
+
+Two things to know:
+
+- **`TotalRequestTimeout` still applies.** A server asking for a 10-minute wait against the default
+  30-second total timeout produces a `TimeoutRejectedException`, not a 10-minute hang. Set
+  `o.Retry = o.Retry with { MaxDelay = … }` to cap what a server can ask for.
+- **To opt out**, set `DelayGenerator = _ => null`. Replacing `o.Retry` wholesale does *not* opt
+  out: like `ShouldHandle`, a null `DelayGenerator` gets the HTTP default when the pipeline is built.
+
+In a pipeline you build with `AddResilienceHandler`, assign it yourself:
+
+```csharp
+pb.AddRetry(new RetryStrategyOptions<HttpResponseMessage>
+{
+    ShouldHandle = HttpResiliencePredicates.IsTransient,
+    DelayGenerator = HttpRetryAfter.GetDelay,
+});
+```
+
+`HttpRetryAfter.GetDelay(HttpResponseMessage?)` is also there if you just want the parsed value.
+
+## Service provider
+
 There is an overload taking the service provider, for pulling configuration or loggers in:
 
 ```csharp
@@ -196,9 +226,6 @@ before it.
 
 ## Known limitations
 
-- **No `Retry-After` support.** 429 and 503 are retried on blind exponential backoff, ignoring any
-  `Retry-After` header. `RetryDelay.Custom` only receives the attempt number, so this needs a core
-  change — see [future-plans.md](future-plans.md).
 - **No synchronous `HttpClient.Send`.** It throws `NotSupportedException`. Silently bypassing the
   pipeline would be worse, and a correct sync path needs a synchronous outcome-returning execute
   in core.

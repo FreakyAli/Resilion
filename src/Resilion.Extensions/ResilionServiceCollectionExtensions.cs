@@ -279,8 +279,15 @@ public static class ResilionServiceCollectionExtensions
     /// </summary>
     internal static ResiliencePipelineRegistry<string> BuildRegistry(IServiceProvider sp)
     {
-        // Create a new registry instance (don't call GetRequiredService to avoid infinite recursion)
-        var registry = new ResiliencePipelineRegistry<string>();
+        // Create a new registry instance (don't call GetRequiredService to avoid infinite recursion).
+        //
+        // The registry is a singleton, so `sp` here is the ROOT provider — which is what makes it
+        // safe to hand to IServiceProvider-taking pipeline factories: a pipeline outlives every
+        // scope. The clock times the failed-build retry delay; taking it from the container when
+        // one is registered lets a FakeTimeProvider control that delay, the same way it seeds
+        // Resilion.Http's options.
+        var registry = new ResiliencePipelineRegistry<string>(
+            sp, sp.GetService<TimeProvider>() ?? TimeProvider.System);
 
         // Registry-level configuration runs FIRST and deliberately so: it sets things a pipeline
         // build can observe (OnPipelineReplaced, and any future registry default), so applying it
@@ -311,7 +318,14 @@ internal interface IPipelineConfigurator
     void Configure(ResiliencePipelineRegistry<string> registry, IServiceProvider services);
 }
 
-/// <summary>Applies registry-level configuration before any pipeline factory is registered.</summary>
+/// <summary>
+/// Applies registry-level configuration before the <see cref="IPipelineConfigurator"/>s run.
+/// </summary>
+/// <remarks>
+/// It may itself register pipeline factories — <c>Resilion.Http</c> registers its handler
+/// pipelines this way — which is safe: registering never builds a pipeline, so everything a
+/// configurator sets is in place before the first build.
+/// </remarks>
 internal interface IRegistryConfigurator
 {
     void Configure(ResiliencePipelineRegistry<string> registry);

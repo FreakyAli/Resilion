@@ -179,13 +179,11 @@ Capture event args to verify strategy behavior:
 public async Task OnRetry_Receives_Correct_Attempt_Numbers()
 {
     var attempts = new List<int>();
-    Action<RetryAttemptEvent> onRetry = e => attempts.Add(e.AttemptNumber);
-
     var pipeline = Pipeline.Create(b => b.AddRetry(new RetryStrategyOptions
     {
         MaxRetryAttempts = 3,
         Delay = RetryDelay.None,
-        OnRetry = onRetry,
+        OnRetry = e => { attempts.Add(e.AttemptNumber); return default; },
     }));
 
     await Assert.ThrowsAsync<Exception>(() =>

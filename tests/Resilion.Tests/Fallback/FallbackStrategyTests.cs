@@ -1,3 +1,4 @@
+using Resilion.Tests.TestSupport;
 using Xunit;
 
 namespace Resilion.Tests;
@@ -269,5 +270,126 @@ public class FallbackStrategyTests
                 throw new InvalidOperationException("trigger");
                 return new ValueTask<string>("unreachable");
             }).AsTask());
+    }
+
+    // ──────────────────────────────────────────────────────────────────
+    // Async factory on the synchronous path (future-plans #70)
+    // ──────────────────────────────────────────────────────────────────
+
+    private static Pipeline<string> FailingThenFallback(Func<FallbackContext<string>, ValueTask<string>> factory)
+        => Pipeline.Create<string>(b => b.AddFallback(
+            new FallbackStrategyOptions<string> { FallbackAction = factory }));
+
+    private static string ExecuteFailing(Pipeline<string> pipeline)
+        => pipeline.Execute(ct =>
+        {
+            throw new InvalidOperationException("fail");
+            return "unreachable";
+        });
+
+    [Fact]
+    public void Sync_AsyncFactoryCompletingSynchronously_RunsOnTheCallingThread()
+    {
+        // The factory used to be pushed onto the thread pool unconditionally.
+        var ranOn = 0;
+        var pipeline = FailingThenFallback(_ =>
+        {
+            ranOn = Environment.CurrentManagedThreadId;
+            return new ValueTask<string>("fallback");
+        });
+
+        var result = ExecuteFailing(pipeline);
+
+        Assert.Equal("fallback", result);
+        Assert.Equal(Environment.CurrentManagedThreadId, ranOn);
+    }
+
+    [Fact]
+    public void Sync_AsyncFactoryUnderSynchronizationContext_DoesNotDeadlockOrHop()
+    {
+        var context = new DeadEndSynchronizationContext();
+        var startedOn = 0;
+        var pipeline = FailingThenFallback(async _ =>
+        {
+            startedOn = Environment.CurrentManagedThreadId;
+            await Task.Yield();
+            return "fallback";
+        });
+
+        var invokedOn = 0;
+        var (completed, result, error) = SyncContextTestSupport.RunOnContext(
+            context,
+            () =>
+            {
+                invokedOn = Environment.CurrentManagedThreadId;
+                return ExecuteFailing(pipeline);
+            },
+            TimeSpan.FromSeconds(10));
+
+        Assert.True(completed, "An async fallback factory deadlocked under a SynchronizationContext.");
+        Assert.Null(error);
+        Assert.Equal("fallback", result);
+        Assert.Equal(invokedOn, startedOn);
+        Assert.Equal(0, context.Posts);
+    }
+
+    [Fact]
+    public void Sync_AsyncFactory_RestoresTheAmbientSynchronizationContext()
+    {
+        var context = new DeadEndSynchronizationContext();
+        var pipeline = FailingThenFallback(async _ =>
+        {
+            await Task.Yield();
+            return "fallback";
+        });
+
+        var (completed, same, error) = SyncContextTestSupport.RunOnContext(
+            context,
+            () =>
+            {
+                ExecuteFailing(pipeline);
+                return ReferenceEquals(SynchronizationContext.Current, context);
+            },
+            TimeSpan.FromSeconds(10));
+
+        Assert.True(completed);
+        Assert.Null(error);
+        Assert.True(same, "The sync fallback path must restore the caller's SynchronizationContext.");
+    }
+
+    [Fact]
+    public async Task Sync_AsyncFactoryUnderNonDefaultTaskScheduler_DoesNotDeadlock()
+    {
+        // No SynchronizationContext, so clearing one cannot help: the factory's await captures
+        // TaskScheduler.Current, whose only slot is held by the task blocked on the fallback.
+        var exclusive = new ConcurrentExclusiveSchedulerPair().ExclusiveScheduler;
+        var pipeline = FailingThenFallback(async _ =>
+        {
+            await Task.Yield();
+            return "fallback";
+        });
+
+        var run = Task.Factory.StartNew(
+            () => ExecuteFailing(pipeline),
+            CancellationToken.None,
+            TaskCreationOptions.None,
+            exclusive);
+
+        var finished = await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(10)));
+        Assert.Same(run, finished);
+        Assert.Equal("fallback", await run);
+    }
+
+    [Fact]
+    public void Sync_AsyncFactoryThrowsAfterSuspending_PropagatesTheOriginalException()
+    {
+        var pipeline = FailingThenFallback(async _ =>
+        {
+            await Task.Yield();
+            throw new NotImplementedException("factory broke");
+        });
+
+        var ex = Assert.Throws<NotImplementedException>(() => ExecuteFailing(pipeline));
+        Assert.Equal("factory broke", ex.Message);
     }
 }

@@ -62,15 +62,15 @@ Every built-in strategy has a **real synchronous implementation** on its own exe
 on WinForms/WPF UI threads, ASP.NET Framework, and anywhere blocking on an async call risks
 deadlock.
 
-Five limits, so you can tell whether this covers your case:
+Four limits, so you can tell whether this covers your case:
 
-- An **async** fallback factory (`FallbackActionAsync`) is still async work run from a sync call.
-  When a `SynchronizationContext` is present, Resilion hops to the thread pool to run it — that
-  hop is what avoids the deadlock, but it is sync-over-async.
-- An **async** event handler (`OnRetry`, `OnTimeout`, …) is also async work run from a sync call,
-  but it does **not** hop threads: the `SynchronizationContext` is cleared for the duration of the
-  call, so the handler starts on the calling thread and only its continuations go to the pool. A
-  handler that returns `default` therefore costs nothing extra here.
+- An **async** fallback factory or event handler (`OnRetry`, `OnTimeout`, …) is still async work
+  run from a sync call, so the sync path has to block on it — sync-over-async. It does **not** hop
+  threads to do so: the `SynchronizationContext` is cleared for the duration of the call, so the
+  callback starts on the calling thread and only its continuations go to the pool. One that
+  completes synchronously therefore costs nothing extra. The exception is a non-default
+  `TaskScheduler`, where clearing the context cannot prevent the deadlock; there the callback runs
+  on the thread pool.
 - **Sync hedging is sequential-only.** Parallel and latency modes need real concurrency, so
   `Execute` throws for them rather than silently degrading.
 - **Sync delays are not driven by `TimeProvider`** — retry backoff and injected chaos latency
@@ -197,6 +197,10 @@ var pipeline = Pipeline.Create(b => b.AddRetry(new RetryStrategyOptions
 - `Constant` — Fixed delay between retries
 - `Custom` — Supply your own delay function
 
+When the failure itself says how long to wait — a `Retry-After` header, say — set `DelayGenerator`:
+it receives the outcome, and a non-null answer is used as the delay, unjittered. `null` falls back
+to `Delay`. See [docs/retry.md](docs/retry.md#outcome-aware-delays).
+
 **Result-Based Retry** on typed pipelines:
 
 ```csharp
@@ -269,19 +273,22 @@ var pipeline = Pipeline.Create<string>(b => b.AddFallback(
         FallbackAction = "default-value",  // Static value
     }));
 
-// Or with a function:
+// Or with a function. A factory must be a typed delegate: FallbackAction is a struct, so a bare
+// lambda does not convert to it (CS1660; see future-plans #72).
+Func<FallbackContext<string>, string> fromCache = context => GetCachedValue() ?? "default";
 var pipeline = Pipeline.Create<string>(b => b.AddFallback(
     new FallbackStrategyOptions<string>
     {
-        FallbackAction = (context) => GetCachedValue() ?? "default",
+        FallbackAction = fromCache,
     }));
 
 // Or async:
+Func<FallbackContext<string>, ValueTask<string>> fromCacheAsync = async context =>
+    await GetCachedValueAsync(context.Context.CancellationToken) ?? "default";
 var pipeline = Pipeline.Create<string>(b => b.AddFallback(
     new FallbackStrategyOptions<string>
     {
-        FallbackActionAsync = async (context, ct) => 
-            await GetCachedValueAsync(ct) ?? "default",
+        FallbackAction = fromCacheAsync,
     }));
 ```
 
@@ -397,7 +404,8 @@ caching it in a field, and **keyed injection never observes a reload**, because 
 resolves once for the container's lifetime. See
 [docs/dynamic-reload.md](docs/dynamic-reload.md), and
 [docs/configuration.md](docs/configuration.md) for binding strategy options straight from
-`appsettings.json`.
+`appsettings.json` — chaos injection rates included, so a game day needs no deploy
+([docs/chaos.md](docs/chaos.md#injection-rates-from-configuration)).
 
 ## HttpClient Integration
 
@@ -409,12 +417,13 @@ services.AddHttpClient("api").AddStandardResilienceHandler();
 
 That adds rate limiting (off by default), a total timeout, retry, a circuit breaker and a
 per-attempt timeout, retrying 5xx, 408, 429, `HttpRequestException` and `TimeoutRejectedException`.
-`AddStandardHedgingHandler()` swaps retry for hedging, and `AddResilienceHandler(key, …)` takes a
+A `Retry-After` header on a retried response is honoured: the retry waits as long as the server
+asked instead of backing off blindly. `AddStandardHedgingHandler()` swaps retry for hedging, and `AddResilienceHandler(key, …)` takes a
 pipeline you build yourself.
 
 Discarded responses are disposed for you, so a retry-heavy client does not exhaust its connection
-pool. See [docs/http.md](docs/http.md) for request replay, hedging, what to catch, and the known
-limitations.
+pool. See [docs/http.md](docs/http.md) for `Retry-After`, request replay, hedging, what to catch,
+and the known limitations.
 
 ## Telemetry
 
@@ -477,7 +486,7 @@ Measured on an Apple M4 Pro against Polly.Core 8.5.2, same pipeline shapes both 
 | Empty pipeline | 70 ns / 96 B | 60 ns / 0 B | Resilion allocates per-strategy closures; Polly's happy path is allocation-free |
 | Single retry (happy path) | 117 ns / 192 B | 169 ns / 0 B | Resilion faster in wall-clock time despite allocating |
 | Composite (Timeout+Retry+CB+Timeout) | 488 ns / 1120 B | 740 ns / 0 B | The realistic multi-strategy shape most apps run |
-| Same pipeline, **sync** execution | 53 ns / 192 B | — | Real sync path — no `Task` machinery |
+| Same pipeline, **sync** execution | 62 ns / 192 B | — | Real sync path — no `Task` machinery. Was 53 ns before the retry loops were merged ([details](benchmarks/results/README.md#retry-loops-future-plans-27)) |
 
 The composite figure includes the cost of race-free timeout cancellation classification: 32 B per
 timeout strategy, plus a `CancellationToken` registration whenever the token reaching that timeout

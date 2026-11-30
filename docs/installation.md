@@ -97,6 +97,31 @@ public class MyService(ResiliencePipelineRegistry<string> registry)
 }
 ```
 
+### Pipelines whose configuration needs services
+
+A registered pipeline is built lazily, on first use. If building it needs something from the
+container — a logger for `OnRetry`, options, a shared `RateLimiter` — register it with the
+overload whose factory takes an `IServiceProvider`:
+
+```csharp
+services.ConfigureResiliencePipelineRegistry(registry =>
+    registry.RegisterPipeline("http-retry", (b, sp) => b
+        .AddRetry(new RetryStrategyOptions
+        {
+            MaxRetryAttempts = 3,
+            OnRetry = e =>
+            {
+                sp.GetRequiredService<ILogger<MyService>>().LogWarning(e.Exception, "Retry {N}", e.AttemptNumber);
+                return default;
+            },
+        })));
+```
+
+That provider is the **root** one, because the registry is a singleton: resolve singletons only —
+a scoped service resolved there would be captured by a pipeline that outlives every scope. A
+registry created with `new ResiliencePipelineRegistry<string>()` has no provider, so these
+overloads throw `InvalidOperationException` at registration on it.
+
 ### With rate limiting
 
 ```xml

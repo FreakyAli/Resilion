@@ -132,12 +132,13 @@ grep -n 'public PipelineBuilder AddPipeline\|public PipelineBuilder<TResult> Add
 
 # Is WhenAny still called in a loop?  (future-plans #11)
 grep -n 'Task.WhenAny\|Task.WhenEach' src/Resilion/Hedging/HedgingStrategy.cs
-# Expected today: WhenAny at :69, :70, :143, :333. No WhenEach (net8.0 target).
-# :69-70 is the hedging-delay race and is correct as written — see the comment at :74-77.
+# Expected 2026-11-30: WhenAny at :65, :66, :137, :363. No WhenEach (net8.0 target).
+# :65-66 is the hedging-delay race and is correct as written — see the comment at :70-73.
 
-# How many independent retry loops exist?  (future-plans #27)
-grep -c 'for (var attempt = 0' src/Resilion/Retry/RetryStrategy.cs    # expected today: 4
-wc -l src/Resilion/Retry/RetryStrategy.cs                             # expected today: 302
+# How many independent retry loops exist?  (retired #27)
+grep -c 'for (var attempt = 0' src/Resilion/Retry/*.cs
+# Expected 2026-11-30: RetryLoop.cs:2 (one async, one sync), RetryStrategy.cs:0. Anything in
+# RetryStrategy.cs means a loop has been copied back in and the typed/untyped paths can drift.
 ```
 
 ## Claims made in the README and docs
@@ -146,16 +147,17 @@ wc -l src/Resilion/Retry/RetryStrategy.cs                             # expected
 # Is the synchronous-execution claim qualified?  (retired #61; see #70 and #9)
 grep -rn 'Task.Run' src/ --include='*.cs' | grep -v /obj/
 grep -rn 'WaitHandle.WaitOne' src/ --include='*.cs' | grep -v /obj/
-# Expected 2026-10-24 — three Task.Run sites:
-#   FallbackAction.cs:64        sync-over-async with no token, tracked as #70
-#   HedgingStrategy.cs:255,332  deliberate, escaping the SynchronizationContext for hedged
-#                               attempts; not a defect and not tracked
-# Three WaitHandle.WaitOne sites, all bypassing TimeProvider and tracked as #9:
-#   RetryStrategy.cs:143, :272 and ChaosLatencyStrategy.cs:56.
-# ResilienceEventHandler no longer appears in either list: it became a delegate in #62 and its
-# synchronous path now clears the SynchronizationContext instead of dispatching to the pool.
+# Expected 2026-11-30 — three Task.Run call sites (plus prose in Internal/SyncOverAsync.cs):
+#   HedgingStrategy.cs:257,334     deliberate, escaping the SynchronizationContext for hedged
+#                                  attempts; both pass a token; not a defect and not tracked
+#   Internal/SyncOverAsync.cs:75   RunOnThreadPool — the one shared sync-over-async helper for
+#                                  event handlers and async fallback factories, taken only under
+#                                  a non-default TaskScheduler. No token, deliberately (retired #70)
+# Two WaitHandle.WaitOne sites, both bypassing TimeProvider and tracked as #9:
+#   Retry/RetryLoop.cs:237 and ChaosLatencyStrategy.cs:56.
 grep -n 'sync-over-async\|No blocking calls\|true sync' README.md docs/comparison-with-polly.md
-# Every hit must be accompanied by the four documented exceptions, or the claim is overbroad.
+# Every hit must be accompanied by the documented limits (four, in README "Sync and Async"), or
+# the claim is overbroad.
 
 # Do the published benchmark numbers still match the code?
 grep -n 'ns /' README.md
@@ -173,7 +175,8 @@ grep -rn 'System.Threading.Lock\|NET9_0_OR_GREATER' src/ --include='*.cs' | grep
 
 # Coverage tooling  (future-plans #47)
 grep -n 'coverlet\|CodeCoverage\|TestingPlatformDotnetTestSupport' tests/Directory.Build.props
-# coverlet.collector is a VSTest collector and a verified silent no-op under MTP.
+# Expected 2026-11-30: TestingPlatformDotnetTestSupport only. coverlet.collector (a VSTest
+# collector, a verified silent no-op under MTP) was removed before 1.0.0; nothing replaces it yet.
 
 # Test-dependency drift
 grep -rn 'TimeProvider.Testing' tests/
@@ -212,7 +215,7 @@ grep -niE 'grep (confirms|across)|confirmed via grep' docs/future-plans.md
 echo "entries: $(grep -c '^### [0-9]' docs/future-plans.md)  \
 status: $(grep -c '^\*\*Status:\*\*' docs/future-plans.md)  \
 verified: $(grep -c '^\*\*Verified:\*\*' docs/future-plans.md)"
-# Expected 2026-09-30: 18 / 18 / 18 (ten P0 items shipped and were retired).
+# Expected 2026-11-30: 12 / 12 / 12 (#27, #63, #65, #67, #68, #70, #71 retired; #72 filed).
 
 # No dangling item references anywhere in the docs. A reference resolves if it matches either an
 # active entry or a row in the Retired items table — pointing at a retired number is legitimate.

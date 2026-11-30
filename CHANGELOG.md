@@ -7,7 +7,86 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-_No changes yet._
+### Added
+
+- **`DelayGenerator` on `RetryStrategyOptions` and `RetryStrategyOptions<T>` — a retry delay that
+  can depend on the outcome.** `RetryDelay` only sees the attempt number, so a delay could not
+  follow what the failure said. The generator receives the exception (untyped) or the whole
+  `Outcome<T>` (typed) and returns a `TimeSpan?`. The precedence is fixed: a non-null answer is the
+  delay and is **not** jittered, since a server-specified wait should be honoured exactly; `null`
+  falls back to `Delay`; `MaxDelay` caps both; a negative answer means "retry now". New public
+  types `RetryDelayGeneratorArgs` and `RetryDelayGeneratorArgs<TResult>`. Measured: no change on the
+  happy path, ~5 ns per retry, no allocation
+- **`Resilion.Http` honours `Retry-After`.** `HttpRetryAfter.GetDelay` reads both the
+  delta-seconds and HTTP-date forms, measuring a date against the response's own `Date` header
+  when present so client/server clock skew cancels out. The standard handler uses it by default,
+  applied at build time like the transient predicate, so replacing `o.Retry` wholesale keeps it;
+  opt out with `DelayGenerator = _ => null`. Closes the gap with `Microsoft.Extensions.Http.Resilience`
+  that `comparison-with-polly.md` called the one most likely to matter
+
+- **Chaos injection rates are bindable from `IConfiguration`.** `ChaosFaultStrategyConfiguration`,
+  `ChaosOutcomeStrategyConfiguration`, `ChaosLatencyStrategyConfiguration` and
+  `ChaosBehaviorStrategyConfiguration` in `Resilion.Chaos.Configuration`, following the
+  `Resilion.Extensions.Configuration` pattern. They live in the chaos package so `Resilion.Extensions`
+  gains no chaos dependency, and they need no package reference of their own. **`Enabled` is
+  deliberately not bindable**: the production guard stays in code as `EnabledGenerator`, an
+  `"Enabled"` key is ignored rather than honoured, and `"InjectionRate": 0` is the configuration
+  off-switch. Combined with `AddResiliencePipeline<TOptions>`, the rate is adjustable at runtime
+
+- **`ResiliencePipelineRegistry.RegisterPipeline` overloads whose factory takes an
+  `IServiceProvider`**, typed and untyped, so a lazily built pipeline can resolve services. The
+  provider is the registry's own — the root provider for the DI-registered registry. A registry
+  created with its public constructor has none, and the overloads throw
+  `InvalidOperationException` at registration rather than at first build
+
+### Changed
+
+- **A pipeline build that throws is no longer cached forever.** The registry cached each pipeline
+  in a `Lazy<T>`, which caches a factory's exception: one failed build — a dependency not yet
+  ready, bad values from a reload — left that key broken for the life of the process unless
+  something invalidated it. A failure is now remembered for one second, during which the same
+  exception is rethrown without re-running the factory; the next resolve after that runs it again.
+  Builds stay single-flight under concurrency. The second is timed by the container's
+  `TimeProvider` when one is registered. A factory that resolves its own pipeline still gets an
+  `InvalidOperationException`, now with an explicit message
+- **An async fallback factory on the synchronous path no longer hops to the thread pool.** It was
+  always run inside `Task.Run`, even with no `SynchronizationContext` to deadlock against. It now
+  goes through the same helper as event handlers: invoked inline on the calling thread with the
+  `SynchronizationContext` cleared, and dispatched to the pool only under a non-default
+  `TaskScheduler`. A factory that completes synchronously no longer leaves the calling thread or
+  allocates a `Task`. Handlers and fallback factories now share that one implementation, so the
+  deadlock handling cannot drift between them
+- **The four retry loops are now one.** `RetryStrategy` and `RetryStrategy<T>` each carried
+  independent async and sync loops, each with its own predicate check, `MaxDelay` clamp, telemetry,
+  `OnRetry` call and delay wait, so a fix to one had to be repeated by hand in the other three.
+  They now share an internal `RetryLoop` parameterized by a struct policy carrying the only two
+  real differences: the retry predicate and the `OnRetry` event type. No behaviour change;
+  allocations are identical. Wall-clock costs up to 8 ns on a happy path and roughly 15 ns per
+  retry, measured before and after and published in `benchmarks/results/README.md`
+
+### Fixed
+
+- **A `Resilion.Http` pipeline resolved before any `HttpClient` existed failed, permanently.**
+  Handler pipelines got their service provider from an accessor that the handler factory filled in
+  just before resolving them, so resolving one earlier — straight from the registry, or as the keyed
+  `Pipeline<HttpResponseMessage>` — threw a "should be unreachable" error, and the registry then
+  cached that failure for the life of the process, breaking every client of that name. The
+  accessor also lived in a closure shared by every container built from one `ServiceCollection`, so
+  one container's pipeline could be configured from another container's provider. Both are gone:
+  the pipelines are registered with the new `IServiceProvider` overload and receive the registry's
+  own root provider
+
+### Documentation
+
+- README's fallback factory samples did not compile: a bare lambda does not convert to the
+  `FallbackAction<T>` struct (`CS1660`), and the async sample used a `FallbackActionAsync`
+  property that does not exist. Both now use typed delegates, as does `FallbackAction`'s XML
+  example. The API gap itself is tracked as future-plans #72
+- `docs/retry.md` and `docs/testing.md` assigned an `Action<RetryAttemptEvent>` to `OnRetry`,
+  which has not compiled since 1.0 made the handler a delegate. Both now use a lambda
+- `comparison-with-polly.md` and `migration-from-polly.md` no longer claim Polly's
+  `DelayGenerator` is a source of unclear precedence that Resilion avoids: Resilion has one too
+  now, with its precedence documented
 
 ## [1.0.0] - 2026-10-25
 
@@ -230,6 +309,15 @@ _No changes yet._
   `"api"` changed
 - `RegistryDispose_DisposesReloadSubscriptions` asserted nothing about disposal and passed with
   the feature removed. It now uses a monitor that records whether its subscription was disposed
+- **`AddResiliencePipeline<TOptions>` no longer emits `IL2091` under Native AOT.** The reload
+  overloads passed `TOptions` to `IOptionsMonitor<TOptions>` without the matching
+  `DynamicallyAccessedMembers(PublicParameterlessConstructor)` annotation, so an application that
+  AOT-published while using them saw two trim warnings pointing into this library. The
+  annotation is now on both internal configurators and the four public overloads
+- **A synchronous event handler no longer deadlocks under a custom `TaskScheduler`.** Clearing the
+  `SynchronizationContext` cannot help when `TaskScheduler.Current` is not the default, because an
+  `await` inside the handler captures the scheduler whose thread is blocked waiting for it. That
+  case alone now runs the handler on the thread pool; the default-scheduler path is unchanged
 
 - **Timeout cancellation classification is now race-free.** `WasCancelledByTimeout` read
   `linkedCts.IsCancellationRequested && !userToken.IsCancellationRequested` as two separate reads,

@@ -342,4 +342,95 @@ public class CustomResilienceHandlerTests
         Assert.NotNull(registry.GetPipeline($"{TestClientFactory.ClientName}/custom"));
         Assert.NotNull(registry.GetPipeline<HttpResponseMessage>($"{TestClientFactory.ClientName}/custom"));
     }
+
+    // ─── Root provider plumbing ─────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void ServiceProviderOverload_PipelineResolvedBeforeAnyClient_Builds()
+    {
+        // The pipeline is reachable without going through the handler factory — via the registry,
+        // or as a keyed singleton. Its configure delegate must still get a provider then.
+        var services = new ServiceCollection();
+        services.AddSingleton(new Marker());
+        string? seen = null;
+        services.AddHttpClient(TestClientFactory.ClientName)
+            .AddResilienceHandler("custom", (pb, sp) =>
+            {
+                seen = sp.GetRequiredService<Marker>().Value;
+                pb.AddTimeout(TimeSpan.FromSeconds(30));
+            });
+
+        using var provider = services.BuildServiceProvider();
+        var key = $"{TestClientFactory.ClientName}/custom";
+
+        Assert.NotNull(provider.GetRequiredService<IPipelineProvider<string>>()
+            .GetPipeline<HttpResponseMessage>(key));
+        Assert.Equal("from-di", seen);
+
+        // The keyed singleton registration is preserved.
+        Assert.NotNull(provider.GetRequiredKeyedService<Pipeline<HttpResponseMessage>>(key));
+    }
+
+    [Fact]
+    public async Task Async_ServiceProviderOverload_TwoProvidersFromOneCollection_EachGetsItsOwnRoot()
+    {
+        // Two containers built from one ServiceCollection share every registration closure. Each
+        // container's pipeline must still be configured from that container's root provider.
+        var stub = StubHttpMessageHandler.WithStatuses(HttpStatusCode.OK);
+        var services = new ServiceCollection();
+        services.AddSingleton<Marker>(_ => new Marker { Value = Guid.NewGuid().ToString() });
+        var seen = new List<string>();
+        services.AddHttpClient(TestClientFactory.ClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => stub)
+            .AddResilienceHandler("custom", (pb, sp) =>
+            {
+                lock (seen)
+                {
+                    seen.Add(sp.GetRequiredService<Marker>().Value);
+                }
+
+                pb.AddTimeout(TimeSpan.FromSeconds(30));
+            });
+
+        using var first = services.BuildServiceProvider();
+        using var second = services.BuildServiceProvider();
+
+        // Second container's handler factory runs first...
+        using (var response = await SendAsync(second.GetRequiredService<IHttpClientFactory>()
+            .CreateClient(TestClientFactory.ClientName)))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        // ...then the first container's pipeline is built without its handler factory running.
+        _ = first.GetRequiredService<IPipelineProvider<string>>()
+            .GetPipeline<HttpResponseMessage>($"{TestClientFactory.ClientName}/custom");
+
+        Assert.Equal(
+            [second.GetRequiredService<Marker>().Value, first.GetRequiredService<Marker>().Value],
+            seen);
+    }
+
+    [Fact]
+    public void ServiceProviderOverload_ReceivesTheRootProvider()
+    {
+        IServiceProvider? seen = null;
+        var services = new ServiceCollection();
+        services.AddHttpClient(TestClientFactory.ClientName)
+            .AddResilienceHandler("custom", (pb, sp) =>
+            {
+                seen = sp;
+                pb.AddTimeout(TimeSpan.FromSeconds(30));
+            });
+
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+
+        // Resolved through a scope, as IHttpClientFactory's handler factory is.
+        _ = scope.ServiceProvider.GetRequiredService<IPipelineProvider<string>>()
+            .GetPipeline<HttpResponseMessage>($"{TestClientFactory.ClientName}/custom");
+
+        Assert.Same(provider.GetRequiredService<IServiceProvider>(), seen);
+        Assert.NotSame(scope.ServiceProvider, seen);
+    }
 }

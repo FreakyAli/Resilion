@@ -30,6 +30,7 @@ var result = await pipeline.ExecuteAsync(async ct =>
 | `MaxDelay` | `TimeSpan?` | null | Global safety cap applied after `Delay` computes its value — useful with `RetryDelay.Custom` |
 | `ShouldHandle` | `Func<Exception, bool>` | All except `OperationCanceledException` | Which exceptions trigger retry |
 | `OnRetry` | `ResilienceEventHandler<RetryAttemptEvent>` | null | Callback before each retry wait |
+| `DelayGenerator` | `Func<RetryDelayGeneratorArgs, TimeSpan?>` | null | Delay computed from the failure; `null` falls back to `Delay`. See [Outcome-aware delays](#outcome-aware-delays) |
 
 ## Delay strategies
 
@@ -60,6 +61,35 @@ Delay = RetryDelay.None
 When `UseJitter = true` (default), ±25% randomness is applied to computed delays. This prevents thundering herd problems where many clients retry at the same instant after a shared failure.
 
 Jitter is recommended for all production use. Disable only for deterministic testing.
+
+### Outcome-aware delays
+
+`RetryDelay` only knows the attempt number. When the failure itself says how long to wait — a
+`Retry-After` header, a rate-limit exception carrying a window — set `DelayGenerator`:
+
+```csharp
+var pipeline = Pipeline.Create<HttpResponseMessage>(b => b.AddRetry(
+    new RetryStrategyOptions<HttpResponseMessage>
+    {
+        ShouldHandle = o => o.TryGetResult(out var r) && (int)r.StatusCode == 429,
+        Delay = RetryDelay.Exponential(TimeSpan.FromSeconds(1)),   // when the server says nothing
+        DelayGenerator = a => a.Outcome.TryGetResult(out var r) ? r.Headers.RetryAfter?.Delta : null,
+    }));
+```
+
+The precedence is fixed, not left to you to guess:
+
+1. If `DelayGenerator` returns a value, that is the delay. **Jitter is not applied** — a wait the
+   server asked for should be honoured exactly. A negative value means "retry now".
+2. If it returns `null` (or is not set), `Delay` computes the delay as usual, jitter included.
+3. `MaxDelay`, if set, caps the result either way.
+
+The typed options' generator receives the whole `Outcome<TResult>`; the untyped options' receives
+the `Exception`. It runs on every retry, on the synchronous path too, so keep it cheap and
+non-blocking. If it throws, the exception propagates out of the pipeline.
+
+`Resilion.Http`'s standard handler already does this for `Retry-After` — see
+[http.md](http.md#retry-after).
 
 ## Result-based retry (typed pipelines)
 
@@ -109,14 +139,15 @@ var pipeline = Pipeline.Create(b => b
 ## OnRetry callback
 
 ```csharp
-Action<RetryAttemptEvent> onRetry = e =>
-    logger.LogWarning("Retry #{Attempt}, waiting {Delay}ms. Error: {Error}",
-        e.AttemptNumber, e.RetryDelay.TotalMilliseconds, e.Exception.Message);
-
 var pipeline = Pipeline.Create(b => b.AddRetry(new RetryStrategyOptions
 {
     MaxRetryAttempts = 3,
-    OnRetry = onRetry,
+    OnRetry = e =>
+    {
+        logger.LogWarning("Retry #{Attempt}, waiting {Delay}ms. Error: {Error}",
+            e.AttemptNumber, e.RetryDelay.TotalMilliseconds, e.Exception.Message);
+        return default;
+    },
 }));
 ```
 

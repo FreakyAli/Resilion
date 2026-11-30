@@ -35,9 +35,10 @@ public static class HttpResiliencePredicates
     /// 429 Too Many Requests.
     /// </summary>
     /// <remarks>
-    /// 429 is included to match Polly's default, but note that Resilion cannot yet honour a
-    /// <c>Retry-After</c> header, so a 429 is retried on blind exponential backoff. If the server
-    /// publishes a retry window, prefer handling 429 yourself.
+    /// 429 is included to match Polly's default. The standard handler honours a
+    /// <c>Retry-After</c> header on it (and on any other retried response) through
+    /// <see cref="HttpRetryAfter.GetDelay(RetryDelayGeneratorArgs{HttpResponseMessage})"/>; in a
+    /// pipeline you build yourself, assign that as the retry's <c>DelayGenerator</c> to do the same.
     /// </remarks>
     public static bool IsTransientStatusCode(HttpStatusCode statusCode)
         => (int)statusCode >= 500

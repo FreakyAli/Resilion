@@ -8,6 +8,19 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Resilion\Resilion.csproj" />
     <ProjectReference Include="..\..\src\Resilion.Chaos\Resilion.Chaos.csproj" />
+    <!-- Test-only: the chaos configuration DTOs (future-plans #68) are exercised through the
+         options-aware DI overload to prove a reload changes the injection rate. Resilion.Chaos
+         itself does not reference Resilion.Extensions. -->
+    <ProjectReference Include="..\..\src\Resilion.Extensions\Resilion.Extensions.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Configuration binding + reload for the #68 DTO tests. 9.0.0 deliberately, see
+         tests/Directory.Build.props. -->
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="9.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Options" Version="9.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="9.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Configuration" Version="9.0.0" />
   </ItemGroup>
 
 </Project>

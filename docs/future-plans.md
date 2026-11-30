@@ -35,22 +35,16 @@ entry without a row here — is a bug in this file; see CONTRIBUTING.md § Futur
 
 | # | Item | Priority | Type | Target | Effort | Status |
 |---|------|----------|------|--------|--------|--------|
-| 63 | Outcome-aware retry delay (blocks Retry-After) | P1 | Feature | post-1.0 | Medium | Open |
 | 4 | Per-call delegate allocation in pipeline chain | P1 | Improvement | post-1.0 | High | Open |
-| 64 | Synchronous handler invocation is internal | P2 | Improvement | unscheduled | Low | Open |
-| 65 | Registry factory with IServiceProvider | P2 | Improvement | unscheduled | Low | Open |
-| 66 | Synchronous ExecuteOutcome | P3 | Feature | unscheduled | Medium | Open |
-| 27 | Retry typed/untyped strategy duplication (4 loops) | P1 | Improvement | post-1.0 | Medium | Open |
-| 70 | FallbackAction Task.Run missing CancellationToken | P1 | Fix | post-1.0 | Low | Open |
-| 71 | AddResiliencePipeline<TOptions> emits IL2091 under Native AOT | P2 | Improvement | post-1.0 | Low | Open |
+| 72 | FallbackAction rejects a bare lambda (CS1660) | P1 | Fix | post-1.0 | Low | Open |
 | 9 | Synchronous delays bypass TimeProvider (untestable) | P1 | Fix | post-1.0 | Low | Open |
 | 54 | Evaluate multi-targeting net9.0 for System.Threading.Lock | P1 | Improvement | post-1.0 | Medium | Open |
+| 64 | Synchronous handler invocation is internal | P2 | Improvement | unscheduled | Low | Open |
 | 45 | Telemetry enrichment (MeteringEnricher, listeners) | P2 | Feature | unscheduled | High | Open |
-| 68 | Chaos strategy options not bindable from IConfiguration | P2 | Feature | unscheduled | Low | Open |
-| 69 | No chaos injection on the standard HTTP handler | P3 | Feature | unscheduled | Medium | Open |
-| 67 | Registry caches a failed pipeline build until invalidated | P2 | Improvement | unscheduled | Low | Open |
 | 11 | Hedging: O(N²) WhenAny continuation registration (needs #54) | P2 | Improvement | unscheduled | Medium | Open |
 | 5 | CancellationTokenSource pooling for Timeout | P2 | Improvement | unscheduled | Medium | Open |
+| 66 | Synchronous ExecuteOutcome | P3 | Feature | unscheduled | Medium | Open |
+| 69 | No chaos injection on the standard HTTP handler | P3 | Feature | unscheduled | Medium | Open |
 | 48 | Benchmark CI on PRs | P3 | Infrastructure | unscheduled | Low | Open |
 | 47 | CI code coverage collection | P3 | Infrastructure | unscheduled | Medium | **Blocked** |
 
@@ -64,89 +58,41 @@ already claims untrue, or produces a silently wrong answer.
 
 ## P1 — Next (post-1.0)
 
-
-### 27. Retry Typed/Non-Generic Strategy Duplication
-
-**Status:** Open
-**Type:** Improvement
-**Target:** post-1.0
-**Blocks:** nothing, but see #56 — the span-scaffolding extraction there is the part #56 needed.
-**Verified:** 2026-09-30 — `grep -c 'for (var attempt = 0' src/Resilion/Retry/RetryStrategy.cs` → 4;
-`wc -l src/Resilion/Retry/RetryStrategy.cs` → 302.
-
-**Why**
-
-`RetryStrategy` / `RetryStrategy<T>` hold **four independent retry loops** — `:19-103` (~85 lines),
-`:105-181` (~77), `:198-250` (~53), `:252-301` (~50). Each carries its own `for`, predicate check,
-`MaxDelay` clamp, telemetry increment, `OnRetry` invocation and delay wait. The equivalent circuit
-breaker duplication was already extracted into a shared `CircuitBreakerStateMachine` — and that
-extraction is exactly what let the CB race-condition fix apply to both variants automatically instead
-of being kept in sync by hand.
-
-**Risk:** a bug fix applied to one copy but not the other causes silent behavioural divergence between
-the typed and non-generic variants. This already happened once: the untyped pair is ~30 lines longer
-than the typed pair *because* it carries span code the typed pair lacks (#56).
-
-**Fix**
-
-Extract a shared retry loop. It must be parameterized over two things that genuinely differ: the
-predicate (untyped: an `outcome.IsSuccess` early return plus `ShouldHandleException(outcome.Exception!)`;
-typed: `ShouldHandleOutcome(outcome)`) and the `OnRetry` argument type (`RetryAttemptEvent` vs
-`RetryAttemptEvent<TResult>`).
-
-**Do it only with the benchmark numbers in hand.** Delegate-based parameterization adds per-execution
-closure allocations to the library's most-advertised hot path (114 ns / 192 B for a single retry, 61 ns
-/ 192 B sync). An allocation-free version needs a generic-struct-constrained-interface shim so the JIT
-specializes. Either way, commit the re-run benchmark results with the change.
-
-**Safe to attempt once #55 and #56 have landed** — their parity tests
-(`HedgingAttempts_SyncAndAsyncAgreeOnCount`, `TypedAndUntypedPipelines_EmitTheSameSpanNames`) pin the
-observable behaviour of all four paths before the loops merge. **Public API: none**, if done as an
-internal shared loop or internal shim. If the design starts wanting a public extension point, stop
-and get that approved separately.
-
-**Effort:** Medium.
-
----
-
-
-
-### 70. `FallbackAction` `Task.Run` Missing `CancellationToken`
+### 72. `FallbackAction` Rejects a Bare Lambda
 
 **Status:** Open
 **Type:** Fix
 **Target:** post-1.0
-**Verified:** 2026-10-24 — `grep -rn 'Task.Run' src/Resilion/Fallback/FallbackAction.cs
-src/Resilion/ResilienceEventHandler.cs` → one call site, `FallbackAction.cs:64`, passing no token.
-The only hit in `ResilienceEventHandler.cs` is prose in a doc comment.
+**Verified:** 2026-11-30 — a scratch project referencing `src/Resilion` assigning
+`FallbackAction = ctx => "x"`, `= (context) => "x"` and `= async ctx => { await Task.Yield(); return "x"; }`
+to a `FallbackStrategyOptions<string>` → `CS1660: Cannot convert lambda expression to type
+'FallbackAction<string>' because it is not a delegate type`, all three.
 
 **Why**
 
-This is the surviving half of retired #30. `FallbackAction<T>.Execute` calls
-`Task.Run(() => factory(context).AsTask()).GetAwaiter().GetResult()` for sync-over-async without
-passing a `CancellationToken`. The other half — the same pattern in
-`ResilienceEventHandler<T>.Invoke` — disappeared when that type became a delegate (#62): its
-replacement clears the `SynchronizationContext` and runs the handler on the calling thread instead
-of dispatching to the pool, so there is no `Task.Run` left to pass a token to.
+This is #62 again, on the one callback property #62 did not cover. `FallbackAction<TResult>` is a
+struct with implicit conversions from a constant, `Func<FallbackContext<T>, T>` and
+`Func<FallbackContext<T>, ValueTask<T>>`. C# will not apply a user-defined conversion to a lambda,
+so a factory must first be assigned to an explicitly typed `Func` variable. The constant form works,
+which is why every test and sample uses it and nothing caught this.
 
-**Be accurate about the benefit.** `Task.Run(f, ct)` only declines to *schedule* work when `ct` is
-already cancelled. It cannot interrupt a running factory, and the surrounding
-`.GetAwaiter().GetResult()` blocks the calling thread regardless. Correct hygiene, not a
-cancellation fix.
+The docs had been promising the natural syntax: README's two factory samples (one also used a
+`FallbackActionAsync` property that has never existed) and `FallbackAction`'s own XML `<example>`.
+Those were corrected to the typed-variable form when #70 retired; `fallback.md` already used it.
 
-**Fix**
+**Options**
 
-`FallbackContext<TResult>` already carries `Context.CancellationToken`, so `Execute` needs no
-signature change — pass it to `Task.Run`. **Public API: none.**
+1. **Additive, no break:** static factories that take the delegate as a parameter, where a lambda
+   *does* convert — e.g. `FallbackAction<T>.From(Func<FallbackContext<T>, T>)` and an async
+   overload — and/or `AddFallback` overloads taking the factory directly. Fixes the ergonomics
+   without touching the shipped surface. **Public API: two to four members.**
+2. **#62's route — make it a delegate.** Cleanest end state, but it removes the constant
+   conversion (`FallbackAction = "default"`, the form everyone uses) and changes a shipped type.
+   That is a 2.0 change.
 
-Worth considering at the same time: whether `FallbackAction` should adopt #62's approach and clear
-the `SynchronizationContext` rather than dispatching to the pool, which would remove the thread hop
-for a synchronously-completing fallback factory exactly as it did for handlers. That is the larger
-and more useful change of the two.
-
-**A test must force a `SynchronizationContext`** to reach the `Task.Run` branch at all — it is
-skipped when `SynchronizationContext.Current is null`, which is the default under xunit. See
-`ResilienceEventHandlerTests`' `DeadEndSynchronizationContext` for the pattern.
+(1) now, with (2) considered only if a 2.0 happens for other reasons. If the sync and async
+factories share a name, probe overload resolution for `async` and expression-bodied lambdas before
+settling on it. That is unverified here.
 
 **Effort:** Low.
 
@@ -157,9 +103,9 @@ skipped when `SynchronizationContext.Current is null`, which is the default unde
 **Status:** Open
 **Type:** Fix
 **Target:** post-1.0
-**Verified:** 2026-10-23 — `grep -rn 'WaitHandle.WaitOne' src/ --include='*.cs' | grep -v /obj/`
-→ three sites: `src/Resilion/Retry/RetryStrategy.cs:143`, `:272`, and
-`src/Resilion.Chaos/ChaosLatencyStrategy.cs:56`.
+**Verified:** 2026-11-30 — `grep -rn 'WaitHandle.WaitOne' src/ --include='*.cs' | grep -v /obj/`
+→ two sites: `src/Resilion/Retry/RetryLoop.cs:237` and
+`src/Resilion.Chaos/ChaosLatencyStrategy.cs:56`. (Three until #27 merged the two retry copies.)
 
 **Why**
 
@@ -189,7 +135,8 @@ valuable each time rather than less.
 Needs a sync-waitable abstraction over `TimeProvider` — something that can block the calling thread
 for a provider-controlled duration while remaining cancellation-responsive. That is a design change,
 not a patch, which is why this is not a 1.0 item. Do it when someone actually needs deterministic
-sync timing coverage, or when a third site appears.
+sync timing coverage, or when a third site appears. (#27 took it from three to two; retry's sync
+delay now has exactly one call site, in `RetryLoop.Execute`, so the fix is one change there.)
 
 **Effort:** Low to write, medium to design well.
 
@@ -200,7 +147,7 @@ sync timing coverage, or when a third site appears.
 **Status:** Open
 **Type:** Improvement
 **Target:** post-1.0
-**Verified:** 2026-09-30 — `grep -n 'TargetFramework' src/Directory.Build.props` → `net8.0` (singular);
+**Verified:** 2026-11-30 — `grep -n 'TargetFramework' src/Directory.Build.props` → `net8.0` (singular);
 `grep -rn 'System.Threading.Lock\|NET9_0_OR_GREATER' src/ --include='*.cs'` → 0 hits.
 
 **Why**
@@ -249,45 +196,20 @@ so it stops reading as pending work.
 
 ---
 
-### 63. Outcome-Aware Retry Delay
-
-**Status:** Open
-**Type:** Feature
-**Target:** post-1.0
-**Verified:** 2026-10-23 — `RetryDelayContext` carries `AttemptNumber` only; no overload receives
-the outcome.
-
-**Why**
-
-`RetryDelay.Custom` receives `RetryDelayContext(AttemptNumber)`, so a delay cannot depend on what
-came back. That makes honouring a `Retry-After` header impossible, and `OnRetry` cannot help —
-it observes the attempt but cannot change the delay.
-
-This is the largest remaining functional gap against `Microsoft.Extensions.Http.Resilience`, and it
-bites by default: both libraries retry 429 out of the box, and Resilion does so on blind
-exponential backoff while the server is telling it exactly how long to wait.
-
-**Fix:** give the delay context the outcome — `RetryDelayContext<TResult>` carrying
-`Outcome<TResult>` alongside the attempt number. `Resilion.Http` can then map `Retry-After` to a
-delay without the core knowing anything about HTTP.
-
----
-
-
-
-
 ### 4. Per-Call Delegate Allocation in Pipeline Chain
 
 **Status:** Open
 **Type:** Improvement
 **Target:** post-1.0
 **Verified:** 2026-10-23 — `benchmarks/results/Resilion.Benchmarks.HttpResilienceHandlerBenchmarks-report-github.md`,
-full run, not ShortRun.
+full run, not ShortRun. Code location re-checked 2026-11-30 —
+`grep -n '_next.ExecuteAsync\|class DelegatingComponent' src/Resilion/PipelineBuilder.cs` → `:325`, `:341`.
 
 **Why**
 
-`StrategyComponent.ExecuteAsync` creates the closure `ctx => _next.ExecuteAsync(callback, ctx)` per
-execution, so an N-strategy pipeline allocates N closures per call.
+`DelegatingComponent.ExecuteAsync` (`PipelineBuilder.cs:341`; formerly `StrategyComponent`) creates
+the closure `ctx => _next.ExecuteAsync(callback, ctx)` per execution, and its sync twin at `:350`
+does the same, so an N-strategy pipeline allocates N closures per call.
 
 **This is now the largest measured gap against Polly**, which is why it has moved from "accepted
 tradeoff, revisit if profiling shows it matters" to a priority. `Resilion.Http` was the workload
@@ -343,8 +265,9 @@ than to redesign. Deciding that honestly still needs the benchmark above.
 **Type:** Feature
 **Target:** unscheduled
 **Depends on:** #56 (span coverage must be complete first)
-**Verified:** 2026-09-30 — `grep -n 'static readonly' src/Resilion/Telemetry/ResilionTelemetry.cs`
-→ `Meter`, `ActivitySource` and all six counters are static; no per-pipeline hook exists.
+**Verified:** 2026-11-30 — `grep -n 'static readonly' src/Resilion/Telemetry/ResilionTelemetry.cs`
+→ `Meter`, `ActivitySource` and all seven counters (including `ChaosInjections`, added with #40) are
+static; no per-pipeline hook exists.
 
 **Why**
 
@@ -389,102 +312,19 @@ enrichment that silently doesn't apply on typed pipelines — worse than no enri
 
 ---
 
-
-### 67. Registry Caches a Failed Pipeline Build Until Invalidated
-
-**Status:** Open
-**Type:** Improvement
-**Target:** unscheduled
-**Verified:** 2026-10-23 — a probe registering a factory that throws on its first two builds, then
-resolving five times with invalidations in between. Builds 1–3 all rethrew *the same* exception
-instance from build 1 (`builds` counter stayed at 1); only `InvalidatePipeline` re-ran the factory.
-
-**Why**
-
-`ResiliencePipelineRegistry.GetPipeline` caches each pipeline in a `Lazy<Pipeline>` built with the
-default `LazyThreadSafetyMode.ExecutionAndPublication`, which **caches the exception** when the
-factory throws. So a `configure` delegate that fails — bad values from a reload, a dependency that
-was not ready at first resolve — leaves that key permanently broken: every later `GetPipeline`
-rethrows the stored exception without re-running the factory.
-
-The lookup guard above the `Lazy` only covers an *unknown key*; it does nothing for a factory that
-throws.
-
-With reload wired up this self-heals, because the next options change invalidates the key. Without
-it, the key is broken for the process lifetime. The failure is also confusing to diagnose: the
-exception's stack trace points at the first resolve, which may be long past.
-
-**Current mitigation:** documented in [dynamic-reload.md](dynamic-reload.md), and
-`InvalidatePipeline` returns `true` for a cached failure, so a caller can clear one deliberately.
-
-**Possible fixes**
-
-1. **Do not cache the failure** — catch inside the `Lazy` factory, remove the entry from
-   `_pipelines`, rethrow. The next resolve then retries. Risk: a factory that always throws is now
-   re-run on every call, which under load turns one cached exception into a hot loop of failing
-   builds.
-2. **`LazyThreadSafetyMode.PublicationOnly`**, which does not cache exceptions. Same retry-storm
-   risk, and it permits concurrent factory execution, so two callers could build two pipelines and
-   one gets discarded — unacceptable while a pipeline may own a circuit breaker.
-3. **Keep the caching, add a documented escape hatch.** Current state, plus the `InvalidatePipeline`
-   route above.
-
-(1) with a short backoff is the only one that improves on today without a new hazard, and it is not
-obviously worth the machinery. Decide only if someone hits it.
-
-
-### 68. Chaos Strategy Options Are Not Bindable from `IConfiguration`
-
-**Status:** Open
-**Type:** Feature
-**Target:** unscheduled
-**Verified:** 2026-10-23 — `ls src/Resilion.Extensions/Configuration/` → five DTOs covering retry,
-retry delay, timeout, circuit breaker and hedging. No chaos DTO exists.
-
-**Why**
-
-`Resilion.Extensions.Configuration` makes strategy options bindable from `appsettings.json`, and
-chaos is arguably the strategy that most wants it. Its two primary knobs are exactly the kind of
-thing an operator tunes per environment without a deploy:
-
-```json
-{ "Chaos": { "Fault": { "Enabled": true, "InjectionRate": 0.05 } } }
-```
-
-Today both have to be written in code, so turning injection up during a game day — or off during an
-incident — means a rebuild. Combined with #41's reload, a bindable DTO would make the injection
-rate adjustable at runtime, which is the natural way to run a chaos experiment.
-
-The shape follows the existing DTOs exactly: mutable POCOs with parameterless constructors and a
-`ToOptions()` projection, with the delegate members (`EnabledGenerator`, `Randomizer`,
-`FaultGenerator`, `OutcomeGenerator`, `LatencyGenerator`, `Behavior`) left off and layered on
-afterwards with a record `with` expression.
-
-**One design question to settle first.** The production guard documented in `chaos.md` is
-`EnabledGenerator = _ => !env.IsProduction()`, a delegate — so it cannot come from configuration,
-and a bindable `Enabled = true` sitting in a config file is a loaded gun pointed at production. A
-chaos DTO should probably **not** expose `Enabled` at all, leaving the kill switch in code and
-making only the rate configurable. Decide that before writing the type.
-
-Blocked on nothing; it is additive. `ChaosBehaviorStrategyOptions` is the one that cannot be
-usefully bound, since `Behavior` is required and is a delegate.
-
----
-
-
 ### 11. Hedging: O(N²) `Task.WhenAny` Continuation Registration
 
 **Status:** Open
 **Type:** Improvement
 **Target:** unscheduled
 **Depends on:** #54 (the clean fix is net9.0+ only)
-**Verified:** 2026-09-30 — `grep -n 'Task.WhenAny\|Task.WhenEach' src/Resilion/Hedging/HedgingStrategy.cs`
-→ `WhenAny` at `:69`, `:70`, `:143`, `:333`; no `WhenEach`.
+**Verified:** 2026-11-30 — `grep -n 'Task.WhenAny\|Task.WhenEach' src/Resilion/Hedging/HedgingStrategy.cs`
+→ `WhenAny` at `:65`, `:66`, `:137`, `:363`; no `WhenEach`.
 
 **Why**
 
 This entry was previously titled "memory leak". **That overstates it.** `WaitForBestOutcome`
-(`:322-347`) calls `Task.WhenAny(remaining)` once per iteration, so it registers O(N²) continuations
+(starting `:352`) calls `Task.WhenAny(remaining)` once per iteration, so it registers O(N²) continuations
 where N = `MaxHedgedAttempts`, and continuations from earlier iterations attached to still-pending
 tasks are never deregistered. But N is a small user-chosen constant (typically 2–3), the cleanup in
 `finally` awaits all tasks, and it only "leaks" if an attempt never completes — in which case the
@@ -500,9 +340,9 @@ multi-targeting decision.
 allocations at the N this code actually runs at. Net negative. That analysis is recorded here so the
 next reader doesn't redo it.
 
-**Do not "simplify" the other `WhenAny` sites.** `:69-70` is the hedging-delay race and is correct as
-written — the comment at `:74-77` explains why it deliberately awaits the stored task rather than
-calling `WhenAny` twice. `:143` is the cleanup timeout.
+**Do not "simplify" the other `WhenAny` sites.** `:65-66` is the hedging-delay race and is correct as
+written — the comment at `:70-73` explains why it deliberately awaits the stored task rather than
+calling `WhenAny` twice. `:137` is the cleanup timeout.
 
 **Effort:** Medium, and gated.
 
@@ -513,8 +353,9 @@ calling `WhenAny` twice. `:143` is the cleanup timeout.
 **Status:** Open
 **Type:** Improvement
 **Target:** unscheduled
-**Verified:** 2026-09-30 — `grep -n 'CreateLinkedTokenSource\|CreateTimer' src/Resilion/Timeout/TimeoutStrategy.cs`
-→ CTS at `:41`, timer at `:48-63`, one of each per execution.
+**Verified:** 2026-11-30 — `grep -n 'CreateLinkedTokenSource\|CreateTimer' src/Resilion/Timeout/TimeoutStrategy.cs`
+→ CTS at `:35` (async) and `:136` (sync), timer at `:55` and `:156`; one of each per execution, on
+both paths.
 
 **Why**
 
@@ -554,7 +395,7 @@ cancellation.
 **Type:** Improvement
 **Target:** unscheduled
 **Verified:** 2026-11-30 — `grep -n 'public delegate\|internal static void InvokeSync' src/Resilion/ResilienceEventHandler.cs`
-→ the handler is a `public delegate`; only the `InvokeSync` helper is `internal`.
+→ the handler is a `public delegate` (`:38`); only the `InvokeSync` helper (`:66`) is `internal`.
 
 **Why**
 
@@ -567,7 +408,8 @@ var user = options.OnRetry;
 options = options with { OnRetry = async e => { Observe(e); if (user is { } u) await u(e); } };
 ```
 
-The remaining gap is on the **synchronous** path. `InvokeSync` is internal, and it is what runs a
+The remaining gap is on the **synchronous** path. `InvokeSync` is internal (its logic now lives in
+`Internal/SyncOverAsync`, shared with async fallback factories since #70), and it is what runs a
 handler to completion on a blocked thread without deadlocking: it clears the
 `SynchronizationContext` and leaves a non-default `TaskScheduler` before blocking. An
 out-of-package custom strategy that invokes a user handler from its own `Execute` has to duplicate
@@ -584,82 +426,14 @@ holds the options it would need to wrap. So the tracker would exist either way.
 
 ---
 
----
-
-### 65. Registry Factory with IServiceProvider
-
-**Status:** Open
-**Type:** Improvement
-**Target:** unscheduled
-**Verified:** 2026-10-23 — `ResiliencePipelineRegistry.RegisterPipeline` takes
-`Action<PipelineBuilder<TResult>>` with no provider.
-
-**Why**
-
-A pipeline built lazily by the registry cannot resolve services, because the factory signature
-carries no `IServiceProvider`. `Resilion.Http` works around it with a small accessor the handler
-factory fills immediately before resolving the pipeline — deterministic, but indirection that an
-`Action<PipelineBuilder<TResult>, IServiceProvider>` overload would delete outright.
-
----
-
----
-
-### 71. `AddResiliencePipeline<TOptions>` Emits Trim Warnings Under Native AOT
-
-**Status:** Open
-**Type:** Improvement
-**Target:** post-1.0
-**Verified:** 2026-10-25 — `dotnet publish samples/Resilion.Samples/Resilion.Samples.csproj -c Release
--r osx-arm64 -p:PublishAot=true` → two `IL2091` warnings, at
-`ResilionServiceCollectionExtensions.cs:367` and `:402`.
-
-**Why**
-
-`MonitoredPipelineConfigurator<TOptions>` and `MonitoredTypedPipelineConfigurator<TResult, TOptions>`
-pass their `TOptions` to `IOptionsMonitor<TOptions>`, which annotates its type parameter with
-`DynamicallyAccessedMemberTypes.PublicParameterlessConstructor`. Ours carries no matching
-annotation, so the trimmer cannot prove the constructor survives.
-
-**This does not fail CI**, because `IL2091` is not in the `/warnaserror` list `test.yml` uses
-(`IL2026,IL2070,IL2072,IL3050,IL3053`), and the AOT publish succeeds. It is also consistent with
-`Resilion.Extensions` declaring `IsAotCompatible=false` — the package does not claim to be
-trim-safe. But an application that AOT-publishes while using the reload overloads sees two
-warnings pointing into this library, which is a poor first impression.
-
-Introduced with the reload overloads in #41 (commit `c4437b4`), not by anything later.
-
-**Fix**
-
-Annotate the two type parameters:
-
-```csharp
-internal sealed class MonitoredPipelineConfigurator<
-    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)] TOptions>
-```
-
-and propagate the annotation up through the four public `AddResiliencePipeline<TOptions>` overloads.
-
-**Why it was not done before 1.0:** the annotation on a public generic parameter propagates the
-requirement to callers, so a caller with its own generic wrapper would start seeing the warning at
-its call site. That is source-compatible and can be added in any later version without breaking
-anyone, so it did not need to beat the API freeze. Doing it reflexively minutes before the tag was
-the worse option.
-
-**Effort:** Low.
-
----
-
----
-
-## P3 — Blocked / needs external change
+## P3 — Low priority / blocked
 
 ### 69. No Chaos Injection on the Standard HTTP Handler
 
 **Status:** Open
 **Type:** Feature
 **Target:** unscheduled
-**Verified:** 2026-10-23 — `grep -n 'Chaos' src/Resilion.Http/*.cs src/Resilion.Http/Internal/*.cs`
+**Verified:** 2026-11-30 — `grep -n 'Chaos' src/Resilion.Http/*.cs src/Resilion.Http/Internal/*.cs`
 → no matches. `HttpStandardResilienceOptions` exposes `RateLimiter`, `TotalRequestTimeout`,
 `Retry`, `CircuitBreaker`, `AttemptTimeout` and `RequestReplay`, with no chaos hook.
 
@@ -691,14 +465,12 @@ without deciding which.
 
 ---
 
----
-
 ### 48. Benchmark CI on PRs
 
 **Status:** Open
 **Type:** Infrastructure
 **Target:** unscheduled
-**Verified:** 2026-09-30 — `ls .github/workflows/` → `ci.yml`, `release-nuget.yml`, `test.yml`; no
+**Verified:** 2026-11-30 — `ls .github/workflows/` → `ci.yml`, `release-nuget.yml`, `test.yml`; no
 benchmark workflow.
 
 **Why**
@@ -736,13 +508,14 @@ benchmark runs per PR is a real recurring cost.
 **Status:** Blocked
 **Type:** Infrastructure
 **Target:** unscheduled
-**Verified:** 2026-09-30 — `grep -n 'coverlet\|CodeCoverage' tests/Directory.Build.props`
-→ `coverlet.collector 10.0.1` only.
+**Verified:** 2026-11-30 — `grep -rn 'coverlet\|CodeCoverage' --include='*.props' --include='*.csproj' --include='*.yml' .`
+→ no hits. No coverage tooling is referenced anywhere; `coverlet.collector` was removed in
+`0595583` (CHANGELOG `[1.0.0]`).
 
 **Why**
 
 The test projects target `Microsoft.Testing.Platform` (MTP) via `xunit.v3`, not classic VSTest.
-`coverlet.collector` — currently referenced in `tests/Directory.Build.props` — is a VSTest data
+`coverlet.collector`, which the test projects used to reference, is a VSTest data
 collector, so `dotnet test --collect:"XPlat Code Coverage"` is silently ignored under MTP: verified
 locally, it produces zero output and no error. The MTP-native replacement,
 `Microsoft.Testing.Extensions.CodeCoverage`, does work in isolation
@@ -780,14 +553,14 @@ a non-empty report, this item is solved without touching a single project file.
    succeeds; the coverage run emits a `.cobertura.xml` with **`line-rate > 0`** — not merely a
    non-empty file, since the coverlet no-op produced no error either; and a whole-solution build still
    succeeds.
-6. Only then move the reference into `tests/Directory.Build.props`, remove `coverlet.collector` as dead
-   weight, and add a `coverage` job to `test.yml` uploading the report as an artifact. **No badge until
-   a published report exists** — a badge without a live report behind it is an unverified claim.
+6. Only then move the reference into `tests/Directory.Build.props` and add a `coverage` job to
+   `test.yml` uploading the report as an artifact. **No badge until a published report exists** — a
+   badge without a live report behind it is an unverified claim.
 7. **If it fails again**, append the exact version, SDK and error here rather than leaving a generic
    "blocked", so the next attempt doesn't repeat a known-bad combination.
 
-**Decision:** `coverlet.collector` stays in place for now — a harmless no-op under MTP that at least
-doesn't break the build.
+**Note:** the `NETSDK1013` failure above was recorded against SDK 10.0.100 and package 17.14.2. Both
+have probably moved since, so re-check before assuming it still reproduces.
 
 **Effort:** Medium, mostly experimentation.
 
@@ -798,7 +571,9 @@ doesn't break the build.
 **Status:** Open
 **Type:** Feature
 **Target:** unscheduled
-**Verified:** 2026-10-23 — `Pipeline<TResult>` exposes `ExecuteOutcomeAsync` but no sync equivalent.
+**Verified:** 2026-11-30 — `Pipeline<TResult>` (`PipelineOfT.cs:111`) and `Pipeline` (`Pipeline.cs:191`)
+expose `ExecuteOutcomeAsync` but no sync equivalent; `ResilienceHandler.cs:86` throws
+`NotSupportedException` for `Send`.
 
 **Why**
 
@@ -838,6 +613,13 @@ Numbers that have left the active list. **Never reuse a number.**
 | 41 | Pipeline dynamic reload via IOptionsMonitor | Implemented. See CHANGELOG `[Unreleased]`. |
 | 42 | Keyed services support | Implemented — always on, with idempotent `Pipeline.Dispose` as its prerequisite. |
 | 43 | PredicateBuilder<T> fluent API | Implemented — generic and non-generic. See CHANGELOG `[Unreleased]`. |
+| 70 | FallbackAction `Task.Run` missing CancellationToken | Fixed differently — async fallback factories and event handlers now share one internal `SyncOverAsync` helper, so the sync path runs the factory inline with the `SynchronizationContext` cleared instead of always hopping to the pool. The token is deliberately not passed on the remaining non-default-`TaskScheduler` branch: the async path never checks it either. See CHANGELOG `[Unreleased]`. |
+| 27 | Retry typed/untyped strategy duplication (4 loops) | Fixed — one internal `RetryLoop` (async + sync), parameterized by a struct `IRetryPolicy<TResult>` so the JIT specializes it and nothing new is allocated. Benchmarked before/after in `benchmarks/results/README.md` § Retry loops: allocations identical; up to +8 ns on a happy path and roughly +15 ns per retry. See CHANGELOG `[Unreleased]`. |
+| 63 | Outcome-aware retry delay (blocks Retry-After) | Implemented as `DelayGenerator` on both retry options, not as an outcome on `RetryDelay.Custom`'s context: `RetryDelay` is non-generic and shared by typed and untyped options, so a typed variant could only be checked at run time. `Resilion.Http` honours `Retry-After` by default via `HttpRetryAfter`. See CHANGELOG `[Unreleased]`. |
+| 65 | Registry factory with IServiceProvider | Implemented — two `RegisterPipeline` overloads taking `Action<…, IServiceProvider>`, throwing at registration on a provider-less registry. Doing it deleted `Resilion.Http`'s `RootProviderAccessor`, which the entry called "deterministic" — it was not: resolving a pipeline before any client existed threw (and #67 then cached that), and the accessor was shared across containers built from one collection. See CHANGELOG `[Unreleased]`. |
+| 67 | Registry caches a failed pipeline build until invalidated | Fixed with the entry's option (1) plus backoff, but keeping the entry rather than removing it: the failure is stored in it and rethrown for one second, then the factory re-runs. Keeping the entry is what makes the window work and keeps `InvalidatePipeline` returning `true` for a remembered failure. See CHANGELOG `[Unreleased]` and [dynamic-reload.md](dynamic-reload.md#consistency). |
+| 68 | Chaos strategy options not bindable from IConfiguration | Implemented — four DTOs in `Resilion.Chaos.Configuration` (not `Resilion.Extensions`, which does not reference chaos). `Enabled` deliberately not bindable; `InjectionRate: 0` is the off-switch. The entry's claim that only the behaviour options "cannot be usefully bound" was wrong — fault and outcome need their payload in code too — so all four got a DTO for the rate. See CHANGELOG `[Unreleased]` and [chaos.md](chaos.md#injection-rates-from-configuration). |
+| 71 | `AddResiliencePipeline<TOptions>` emits IL2091 under Native AOT | Fixed in 1.0.0 (`e486310`) — `DynamicallyAccessedMembers` on both configurators and the four public overloads. Re-verified 2026-11-30: AOT publish of the samples emits no IL warnings. See CHANGELOG `[1.0.0]`. |
 
 ---
 

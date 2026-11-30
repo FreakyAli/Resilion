@@ -182,10 +182,65 @@ waits on `CancellationToken.WaitHandle`, which has no `TimeProvider` equivalent,
 `FakeTimeProvider` cannot drive it — the same limitation as synchronous retry delays. Test sync
 latency with a short real delay, or test the async path.
 
+## Injection rates from configuration
+
+Turning injection up for a game day, or down during an incident, should not need a deploy. Each
+strategy has a bindable DTO in `Resilion.Chaos.Configuration` — in the chaos package itself, so
+`Resilion.Extensions` users who never run chaos do not pull it in. They follow the same pattern as
+the [configuration DTOs](configuration.md): plain POCOs whose defaults match the options records,
+projected with `ToOptions()`.
+
+| Bindable DTO | Bindable values | Projects into |
+|---|---|---|
+| `ChaosFaultStrategyConfiguration` | `InjectionRate` | `ChaosFaultStrategyOptions` |
+| `ChaosOutcomeStrategyConfiguration` | `InjectionRate` | `ChaosOutcomeStrategyOptions<TResult>` (via `ToOptions<TResult>()`) |
+| `ChaosLatencyStrategyConfiguration` | `InjectionRate`, `Latency` | `ChaosLatencyStrategyOptions` |
+| `ChaosBehaviorStrategyConfiguration` | `InjectionRate` | `ChaosBehaviorStrategyOptions` |
+
+```json
+{
+  "Chaos": {
+    "Fault":   { "InjectionRate": 0.05 },
+    "Latency": { "InjectionRate": 0.1, "Latency": "00:00:02" }
+  }
+}
+```
+
+```csharp
+services.Configure<ChaosFaultStrategyConfiguration>(config.GetSection("Chaos:Fault"));
+
+// Configuration carries the rate; code carries the production guard and the payload.
+services.AddResiliencePipeline<ChaosFaultStrategyConfiguration>("api", (b, chaos) => b
+    .AddRetry(new RetryStrategyOptions { MaxRetryAttempts = 3 })
+    .AddChaosFault(chaos.ToOptions() with
+    {
+        EnabledGenerator = _ => !env.IsProduction(),
+        FaultGenerator = _ => new HttpRequestException("chaos: simulated transport failure"),
+    }));
+```
+
+With `AddResiliencePipeline<TOptions>` the pipeline is rebuilt when the section changes, so the
+rate is adjustable at runtime — see [dynamic-reload.md](dynamic-reload.md) for the rules that come
+with reload.
+
+Things to know:
+
+- **There is no `Enabled` in configuration, on purpose.** The production guard is
+  `EnabledGenerator`, a delegate, and stays in code. A bindable `Enabled = true` in a config file
+  could switch chaos on in production. **An `"Enabled"` key in the section is silently ignored by
+  the binder** — it does not turn chaos off. To stop injecting from configuration, set
+  `"InjectionRate": 0`.
+- **Fault, outcome and behaviour still need their payload in code.** An exception, an `Outcome<T>`
+  and a callback cannot be bound, so `ToOptions()` alone throws at `Add*` time until you add
+  `FaultGenerator`/`Fault`, `OutcomeGenerator`/`Outcome` or `Behavior` with `with`. Latency is the
+  one projection that is complete on its own.
+- **Values are validated where they always are** — by the options records at `Add*` time, so a rate
+  of `1.5` fails at startup with the usual message.
+- A `TimeSpan` written as a bare number binds as **days**; write `"00:00:02"`. See
+  [configuration.md](configuration.md#binding-notes).
+
 ## Known limitations
 
-- **Injection rates cannot come from configuration.** The options are set in code; binding them
-  from `appsettings.json` is tracked as [#68](future-plans.md).
 - **No chaos hook on `AddStandardResilienceHandler`.** The standard HTTP pipeline is fixed, so
   injecting into it means composing the pipeline yourself with `AddResilienceHandler`. Tracked as
   [#69](future-plans.md).

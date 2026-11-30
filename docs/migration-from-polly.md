@@ -10,7 +10,8 @@ fastest path if you already know Polly.
 | `ResiliencePipeline` | `Pipeline` / `Pipeline<TResult>` | Resilion splits non-generic (exception-only) and typed (result-based) pipelines into distinct types instead of one generic-only pipeline. |
 | `ResiliencePipelineBuilder` / `ResiliencePipelineBuilder<T>` | `PipelineBuilder` / `PipelineBuilder<TResult>` | Same split as above. Both inherit shared behavior from `PipelineBuilderBase`. |
 | `new ResiliencePipelineBuilder().Add...().Build()` | `Pipeline.Create(b => b.Add...)` | Static factory instead of `new` + fluent `Build()`. |
-| `RetryStrategyOptions` (Delay + BackoffType + UseJitter + DelayGenerator) | `RetryStrategyOptions` (`Delay = RetryDelay.___`) | `RetryDelay` is a discriminated union (`Constant`/`Linear`/`Exponential`/`Custom`) — mutually exclusive by construction, no silent overrides between properties. |
+| `RetryStrategyOptions` (Delay + BackoffType + UseJitter) | `RetryStrategyOptions` (`Delay = RetryDelay.___`) | `RetryDelay` is a discriminated union (`Constant`/`Linear`/`Exponential`/`Custom`) — mutually exclusive by construction, no silent overrides between properties. |
+| `RetryStrategyOptions.DelayGenerator` | `RetryStrategyOptions.DelayGenerator` | Same idea, synchronous: `Func<RetryDelayGeneratorArgs<T>, TimeSpan?>`. Non-null wins over `Delay` and is not jittered; `null` falls back. |
 | `CircuitBreakerStrategyOptions.FailureRatio` | `CircuitBreakerStrategyOptions.FailureRatioThreshold` | Same concept, renamed for clarity. |
 | `Func<Args, ValueTask>` callbacks (`OnRetry`, `OnOpened`, ...) | `ResilienceEventHandler<TArgs>` | Same shape — a delegate returning `ValueTask` — so a Polly callback ports across unchanged. Lambdas, method groups and `async` lambdas all convert. |
 | `FallbackAction` (always a delegate) | `FallbackAction<TResult>` | Implicit conversion from a constant value, a sync factory, *or* an async factory — pick whichever fits, the compiler resolves it. |
@@ -135,7 +136,7 @@ var pipeline = Pipeline.Create<HttpResponseMessage>(b => b.AddFallback(
 
 ## Key differences to internalize
 
-- **`RetryDelay` discriminated union vs. Polly's `BackoffType` enum + separate properties.** In Polly, `Delay`, `BackoffType`, `UseJitter`, and `DelayGenerator` are independent properties that can be set inconsistently (e.g. `DelayGenerator` set alongside `BackoffType`, with unclear precedence). In Resilion, `RetryDelay.Constant/Linear/Exponential/Custom` are mutually exclusive by construction — there's exactly one way to configure the delay strategy.
+- **`RetryDelay` discriminated union vs. Polly's `BackoffType` enum + separate properties.** In Polly, `Delay`, `BackoffType` and `UseJitter` are independent properties that combine into one schedule. In Resilion, `RetryDelay.Constant/Linear/Exponential/Custom` are mutually exclusive by construction — there's exactly one way to express the schedule. `DelayGenerator` exists in both; Resilion's is synchronous (`TimeSpan?`, not `ValueTask<TimeSpan?>`), and its precedence over `Delay` is documented in [retry.md](retry.md#outcome-aware-delays).
 - **Callbacks are the same shape as Polly's.** `ResilienceEventHandler<TArgs>` is a delegate
   returning `ValueTask`, so a Polly callback ports across unchanged:
 
@@ -214,11 +215,9 @@ Set `ShouldHandle` explicitly to override that — including to handle exception
   `RateLimiter`'s lifetime belongs to whoever created it and the pipeline never disposes one. If
   you were relying on the 8.x default, register a limiter and opt in — see
   [http.md](http.md#rate-limiting).
-- **`Retry-After` is not honoured.** Both libraries retry 429 and 503 by default, but Resilion
-  retries them on blind exponential backoff and ignores the header. `RetryDelay.Custom` receives
-  only the attempt number, so closing this needs a core change — [future-plans.md](future-plans.md)
-  #63. Until then, handle 429 yourself if the server publishes a retry window you care about. This
-  is the gap most likely to matter.
+- **`Retry-After` is honoured, like Polly's.** The standard handler waits as long as a retried
+  response's `Retry-After` header asks, without jitter, falling back to exponential backoff when
+  there is none. Opt out with `DelayGenerator = _ => null`. See [http.md](http.md#retry-after).
 - **Synchronous `HttpClient.Send` throws `NotSupportedException`.** Polly's handler supports it.
   Silently bypassing the pipeline would be worse than failing, so Resilion fails.
 - **No per-endpoint hedging routing.** Polly's `AddStandardHedgingHandler()` returns a builder that
@@ -239,10 +238,8 @@ on one of these today, Polly remains the better fit until Resilion catches up:
 
 | Feature | Status |
 |---------|--------|
-| Chaos engineering (Simmy equivalent) | Planned — `Resilion.Chaos` |
 | Dedicated testing package (`Resilion.Testing`) | Deferred — `CircuitBreakerStateProvider` and a public `Pipeline.Name` shipped instead |
-| `IConfiguration` binding for strategy options | Planned, lower priority |
-| `Retry-After` support on HTTP retries | Planned — future-plans.md #63 |
+| `IConfiguration` binding for the HTTP *standard handler's* options | Unscheduled — strategy options bind already ([configuration.md](configuration.md)) |
 | Synchronous `HttpClient.Send` through the pipeline | Unscheduled — needs future-plans.md #66 |
 | Per-endpoint hedging routing | Unscheduled |
 | Telemetry enrichment (`MeteringEnricher`, raw listeners) | Planned, lower priority |

@@ -20,19 +20,21 @@ can't safely call `.GetAwaiter().GetResult()` on an async path without risking d
 
 Stated precisely, because this is the reason some people choose Resilion and they deserve the
 exact shape of it: the *strategies* are synchronous, but async work you hand them is still async.
-An async fallback factory is run via a thread-pool hop when a `SynchronizationContext` is present
-— deadlock-safe, but sync-over-async. An async event handler avoids the hop: the context is
-cleared for the duration of the call instead, so the handler starts on the calling thread. Sync
+An async fallback factory or event handler is still sync-over-async, but it does not hop threads:
+the `SynchronizationContext` is cleared for the duration of the call, so the callback starts on the
+calling thread (only under a non-default `TaskScheduler` does it run on the pool). Sync
 hedging is sequential-only and throws for parallel/latency modes. Sync delays — retry backoff and
 injected chaos latency — bypass `TimeProvider`, so they aren't fake-clock testable. Custom
 strategies must override `Execute` themselves. See the "Sync and Async" section of the
 [README](../README.md) for the list.
 
-**`RetryDelay` as a discriminated union.** Polly's retry options have `Delay`, `BackoffType`,
-`UseJitter`, and `DelayGenerator` as independent properties — nothing stops you from setting
-`DelayGenerator` and `BackoffType` at the same time with unclear precedence. Resilion's
-`RetryDelay.Constant/Linear/Exponential/Custom` are mutually exclusive by construction. There's
-exactly one way to configure the delay strategy, and the compiler enforces it.
+**`RetryDelay` as a discriminated union.** Polly's retry options have `Delay`, `BackoffType` and
+`UseJitter` as independent properties that combine into one schedule. Resilion's
+`RetryDelay.Constant/Linear/Exponential/Custom` are mutually exclusive by construction, so there's
+exactly one way to express the schedule, and the compiler enforces it. Resilion also has a
+`DelayGenerator` for delays that depend on the outcome (a `Retry-After` header), with one documented
+rule: a non-null answer wins and is not jittered, `null` falls back to `Delay`, and `MaxDelay` caps
+both. See [retry.md](retry.md#outcome-aware-delays).
 
 **Callbacks take a lambda, a method group, or an async handler.** One property, three shapes:
 `OnRetry = e => { log(e); return default; }`, `OnRetry = LogRetry`, or
@@ -56,10 +58,9 @@ productive.
 
 **HTTP specifics Polly's handler still does better.** Both libraries now give you
 `AddStandardResilienceHandler()` on `IHttpClientBuilder` (see [http.md](http.md)), but Polly's
-package additionally honours `Retry-After` on 429 and 503 responses, supports per-endpoint hedging
-routing, works with synchronous `HttpClient.Send`, and binds its standard options from
-`IConfiguration`. Resilion does none of those yet; `Retry-After` is the one most likely to matter,
-since both libraries retry 429 by default and Resilion does so on blind exponential backoff.
+package additionally supports per-endpoint hedging routing, works with synchronous
+`HttpClient.Send`, and binds its standard options from `IConfiguration`. Resilion does none of
+those yet. (Both now honour `Retry-After` on retried responses by default.)
 
 **A dedicated testing package.** Polly has patterns and (community) packages for asserting on
 pipeline behavior in tests. Resilion doesn't have a `Resilion.Testing` package yet — you write

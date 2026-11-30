@@ -1,1 +1,3 @@
 #nullable enable
+Resilion.Extensions.ResiliencePipelineRegistry<TKey>.RegisterPipeline(TKey key, System.Action<Resilion.PipelineBuilder!, System.IServiceProvider!>! configure) -> void
+Resilion.Extensions.ResiliencePipelineRegistry<TKey>.RegisterPipeline<TResult>(TKey key, System.Action<Resilion.PipelineBuilder<TResult>!, System.IServiceProvider!>! configure) -> void

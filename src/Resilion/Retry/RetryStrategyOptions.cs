@@ -44,6 +44,23 @@ public sealed record RetryStrategyOptions
     /// </summary>
     public ResilienceEventHandler<RetryAttemptEvent>? OnRetry { get; init; }
 
+    /// <summary>
+    /// Gets an optional delegate that computes the delay before a retry from the failure that
+    /// triggered it. Return <c>null</c> to fall back to <see cref="Delay"/> for that retry.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Use it when the failure itself says how long to wait — a rate-limit exception carrying a
+    /// retry window, for example. A returned delay is used as-is: <see cref="UseJitter"/> does not
+    /// apply to it, since a server-specified wait should not be randomised. <see cref="MaxDelay"/>
+    /// still caps it, and a negative value is treated as zero.
+    /// </para>
+    /// <para>
+    /// Called on every retry, on the synchronous path too, so it must be cheap and must not block.
+    /// </para>
+    /// </remarks>
+    public Func<RetryDelayGeneratorArgs, TimeSpan?>? DelayGenerator { get; init; }
+
     internal void Validate()
     {
         if (MaxRetryAttempts < 0)
@@ -106,6 +123,25 @@ public sealed record RetryStrategyOptions<TResult>
     /// </summary>
     public ResilienceEventHandler<RetryAttemptEvent<TResult>>? OnRetry { get; init; }
 
+    /// <summary>
+    /// Gets an optional delegate that computes the delay before a retry from the outcome that
+    /// triggered it — exception <em>or</em> result. Return <c>null</c> to fall back to
+    /// <see cref="Delay"/> for that retry.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// This is what lets a retry honour a server-specified wait such as an HTTP
+    /// <c>Retry-After</c> header (<c>Resilion.Http</c>'s standard handler does exactly that by
+    /// default). A returned delay is used as-is: <see cref="UseJitter"/> does not apply to it,
+    /// since a server-specified wait should not be randomised. <see cref="MaxDelay"/> still caps
+    /// it, and a negative value is treated as zero.
+    /// </para>
+    /// <para>
+    /// Called on every retry, on the synchronous path too, so it must be cheap and must not block.
+    /// </para>
+    /// </remarks>
+    public Func<RetryDelayGeneratorArgs<TResult>, TimeSpan?>? DelayGenerator { get; init; }
+
     internal void Validate()
     {
         if (MaxRetryAttempts < 0)
@@ -158,5 +194,28 @@ public readonly record struct RetryAttemptEvent(
 public readonly record struct RetryAttemptEvent<TResult>(
     int AttemptNumber,
     TimeSpan RetryDelay,
+    Outcome<TResult> Outcome,
+    ResilienceContext Context);
+
+/// <summary>
+/// Arguments for <see cref="RetryStrategyOptions.DelayGenerator"/> (exception-only).
+/// </summary>
+/// <param name="AttemptNumber">The 1-based retry attempt number about to be delayed.</param>
+/// <param name="Exception">The exception that triggered this retry.</param>
+/// <param name="Context">The execution context.</param>
+public readonly record struct RetryDelayGeneratorArgs(
+    int AttemptNumber,
+    Exception Exception,
+    ResilienceContext Context);
+
+/// <summary>
+/// Arguments for <see cref="RetryStrategyOptions{TResult}.DelayGenerator"/> (outcome-based).
+/// </summary>
+/// <typeparam name="TResult">The result type.</typeparam>
+/// <param name="AttemptNumber">The 1-based retry attempt number about to be delayed.</param>
+/// <param name="Outcome">The outcome that triggered this retry.</param>
+/// <param name="Context">The execution context.</param>
+public readonly record struct RetryDelayGeneratorArgs<TResult>(
+    int AttemptNumber,
     Outcome<TResult> Outcome,
     ResilienceContext Context);

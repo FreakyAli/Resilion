@@ -97,18 +97,25 @@ internal static class HttpPipelineFactory
     }
 
     /// <summary>
-    /// Substitutes the HTTP transient predicate when the caller left <c>ShouldHandle</c> null.
+    /// Substitutes the HTTP transient predicate when the caller left <c>ShouldHandle</c> null,
+    /// and — for retry — the <c>Retry-After</c> reader when they left <c>DelayGenerator</c> null.
     /// </summary>
     /// <remarks>
-    /// This is the single place the HTTP default is applied. Without it, replacing an options
+    /// This is the single place the HTTP defaults are applied. Without it, replacing an options
     /// record wholesale — <c>o.Retry = new() { MaxRetryAttempts = 5 }</c> — would silently drop
-    /// 5xx/408/429 handling and leave a retry that only fires on exceptions.
+    /// 5xx/408/429 handling and leave a retry that only fires on exceptions, and would stop
+    /// honouring <c>Retry-After</c>. To opt out of the latter, set
+    /// <c>DelayGenerator = _ =&gt; null</c>.
     /// </remarks>
     private static RetryStrategyOptions<HttpResponseMessage> WithHttpDefaults(
         RetryStrategyOptions<HttpResponseMessage> options)
-        => options.ShouldHandle is null
-            ? options with { ShouldHandle = HttpResiliencePredicates.IsTransient }
-            : options;
+        => options.ShouldHandle is not null && options.DelayGenerator is not null
+            ? options
+            : options with
+            {
+                ShouldHandle = options.ShouldHandle ?? HttpResiliencePredicates.IsTransient,
+                DelayGenerator = options.DelayGenerator ?? HttpRetryAfter.GetDelay,
+            };
 
     /// <inheritdoc cref="WithHttpDefaults(RetryStrategyOptions{HttpResponseMessage})"/>
     private static CircuitBreakerStrategyOptions<HttpResponseMessage> WithHttpDefaults(

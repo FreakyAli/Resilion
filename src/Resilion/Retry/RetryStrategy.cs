@@ -1,10 +1,9 @@
-using System.Diagnostics;
-
 namespace Resilion;
 
 /// <summary>
 /// Non-generic retry strategy — retries on exceptions only.
 /// </summary>
+/// <remarks>The loop itself is shared with the typed strategy; see <see cref="RetryLoop"/>.</remarks>
 internal sealed class RetryStrategy : Strategy
 {
     private readonly RetryStrategyOptions _options;
@@ -16,144 +15,21 @@ internal sealed class RetryStrategy : Strategy
         _timeProvider = timeProvider;
     }
 
-    protected internal override async ValueTask<Outcome<TResult>> ExecuteAsync<TResult>(
+    protected internal override ValueTask<Outcome<TResult>> ExecuteAsync<TResult>(
         Func<ResilienceContext, ValueTask<Outcome<TResult>>> callback,
         ResilienceContext context)
-    {
-        using var activity = StrategyActivity.Start("Retry", context);
-
-        if (_options.MaxRetryAttempts == 0)
-        {
-            return await callback(context).ConfigureAwait(context.ContinueOnCapturedContext);
-        }
-
-        Outcome<TResult> outcome = default;
-
-        for (var attempt = 0; attempt <= _options.MaxRetryAttempts; attempt++)
-        {
-            // Check cancellation before each attempt.
-            context.CancellationToken.ThrowIfCancellationRequested();
-
-            outcome = await callback(context).ConfigureAwait(context.ContinueOnCapturedContext);
-
-            // Success — return immediately.
-            if (outcome.IsSuccess)
-            {
-                StrategyActivity.SetOutcome(activity, "success");
-                return outcome;
-            }
-
-            // Check if this exception should trigger a retry.
-            if (!_options.ShouldHandleException(outcome.Exception!))
-            {
-                StrategyActivity.SetOutcome(activity, "failure");
-                return outcome;
-            }
-
-            // Last attempt — don't wait, just return the failure.
-            if (attempt == _options.MaxRetryAttempts)
-            {
-                break;
-            }
-
-            // Compute delay.
-            var retryNumber = attempt + 1;
-            var delay = _options.Delay.ComputeDelay(retryNumber, _options.UseJitter);
-            if (_options.MaxDelay.HasValue && delay > _options.MaxDelay.Value)
-            {
-                delay = _options.MaxDelay.Value;
-            }
-
-            ResilionTelemetry.RetryAttempts.Add(1, new(ResilionTelemetry.PipelineNameTag, context.PipelineName), new(ResilionTelemetry.OperationKeyTag, context.OperationKey));
-
-            // Fire OnRetry callback.
-            if (_options.OnRetry is { } handler)
-            {
-                await handler(
-                    new RetryAttemptEvent(retryNumber, delay, outcome.Exception!, context))
-                    .ConfigureAwait(false);
-            }
-
-            // Wait for the delay (if any), respecting cancellation.
-            if (delay > TimeSpan.Zero)
-            {
-                await Task.Delay(delay, _timeProvider, context.CancellationToken)
-                    .ConfigureAwait(context.ContinueOnCapturedContext);
-            }
-        }
-
-        StrategyActivity.SetOutcome(activity, "retry_exhausted");
-
-        return outcome;
-    }
+        => RetryLoop.ExecuteAsync(new UntypedRetryPolicy<TResult>(_options), callback, context, _timeProvider);
 
     protected internal override Outcome<TResult> Execute<TResult>(
         Func<ResilienceContext, Outcome<TResult>> callback,
         ResilienceContext context)
-    {
-        using var activity = StrategyActivity.Start("Retry", context);
-
-        if (_options.MaxRetryAttempts == 0)
-        {
-            return callback(context);
-        }
-
-        Outcome<TResult> outcome = default;
-
-        for (var attempt = 0; attempt <= _options.MaxRetryAttempts; attempt++)
-        {
-            context.CancellationToken.ThrowIfCancellationRequested();
-
-            outcome = callback(context);
-
-            if (outcome.IsSuccess)
-            {
-                StrategyActivity.SetOutcome(activity, "success");
-                return outcome;
-            }
-
-            if (!_options.ShouldHandleException(outcome.Exception!))
-            {
-                StrategyActivity.SetOutcome(activity, "failure");
-                return outcome;
-            }
-
-            if (attempt == _options.MaxRetryAttempts)
-            {
-                break;
-            }
-
-            var retryNumber = attempt + 1;
-            var delay = _options.Delay.ComputeDelay(retryNumber, _options.UseJitter);
-            if (_options.MaxDelay.HasValue && delay > _options.MaxDelay.Value)
-            {
-                delay = _options.MaxDelay.Value;
-            }
-
-            ResilionTelemetry.RetryAttempts.Add(1, new(ResilionTelemetry.PipelineNameTag, context.PipelineName), new(ResilionTelemetry.OperationKeyTag, context.OperationKey));
-
-            if (_options.OnRetry is { } handler)
-            {
-                handler.InvokeSync(new RetryAttemptEvent(retryNumber, delay, outcome.Exception!, context));
-            }
-
-            if (delay > TimeSpan.Zero)
-            {
-                // Sync path: use WaitHandle for cancellation-aware sleep.
-                context.CancellationToken.WaitHandle.WaitOne(delay);
-                context.CancellationToken.ThrowIfCancellationRequested();
-            }
-        }
-
-        StrategyActivity.SetOutcome(activity, "retry_exhausted");
-
-        return outcome;
-    }
+        => RetryLoop.Execute(new UntypedRetryPolicy<TResult>(_options), callback, context);
 }
 
 /// <summary>
 /// Generic retry strategy — retries on exceptions and/or result values.
 /// </summary>
+/// <remarks>The loop itself is shared with the non-generic strategy; see <see cref="RetryLoop"/>.</remarks>
 internal sealed class RetryStrategy<TResult> : Strategy<TResult>
 {
     private readonly RetryStrategyOptions<TResult> _options;
@@ -165,116 +41,13 @@ internal sealed class RetryStrategy<TResult> : Strategy<TResult>
         _timeProvider = timeProvider;
     }
 
-    protected internal override async ValueTask<Outcome<TResult>> ExecuteAsync(
+    protected internal override ValueTask<Outcome<TResult>> ExecuteAsync(
         Func<ResilienceContext, ValueTask<Outcome<TResult>>> callback,
         ResilienceContext context)
-    {
-        using var activity = StrategyActivity.Start("Retry", context);
-
-        if (_options.MaxRetryAttempts == 0)
-        {
-            return await callback(context).ConfigureAwait(context.ContinueOnCapturedContext);
-        }
-
-        Outcome<TResult> outcome = default;
-
-        for (var attempt = 0; attempt <= _options.MaxRetryAttempts; attempt++)
-        {
-            context.CancellationToken.ThrowIfCancellationRequested();
-
-            outcome = await callback(context).ConfigureAwait(context.ContinueOnCapturedContext);
-
-            // Check predicate against the full outcome (exception OR result).
-            if (!_options.ShouldHandleOutcome(outcome))
-            {
-                StrategyActivity.SetOutcome(activity, outcome.IsSuccess ? "success" : "failure");
-                return outcome;
-            }
-
-            if (attempt == _options.MaxRetryAttempts)
-            {
-                break;
-            }
-
-            var retryNumber = attempt + 1;
-            var delay = _options.Delay.ComputeDelay(retryNumber, _options.UseJitter);
-            if (_options.MaxDelay.HasValue && delay > _options.MaxDelay.Value)
-            {
-                delay = _options.MaxDelay.Value;
-            }
-
-            ResilionTelemetry.RetryAttempts.Add(1, new(ResilionTelemetry.PipelineNameTag, context.PipelineName), new(ResilionTelemetry.OperationKeyTag, context.OperationKey));
-
-            if (_options.OnRetry is { } handler)
-            {
-                await handler(
-                    new RetryAttemptEvent<TResult>(retryNumber, delay, outcome, context))
-                    .ConfigureAwait(false);
-            }
-
-            if (delay > TimeSpan.Zero)
-            {
-                await Task.Delay(delay, _timeProvider, context.CancellationToken)
-                    .ConfigureAwait(context.ContinueOnCapturedContext);
-            }
-        }
-
-        StrategyActivity.SetOutcome(activity, "retry_exhausted");
-        return outcome;
-    }
+        => RetryLoop.ExecuteAsync(new TypedRetryPolicy<TResult>(_options), callback, context, _timeProvider);
 
     protected internal override Outcome<TResult> Execute(
         Func<ResilienceContext, Outcome<TResult>> callback,
         ResilienceContext context)
-    {
-        using var activity = StrategyActivity.Start("Retry", context);
-
-        if (_options.MaxRetryAttempts == 0)
-        {
-            return callback(context);
-        }
-
-        Outcome<TResult> outcome = default;
-
-        for (var attempt = 0; attempt <= _options.MaxRetryAttempts; attempt++)
-        {
-            context.CancellationToken.ThrowIfCancellationRequested();
-
-            outcome = callback(context);
-
-            if (!_options.ShouldHandleOutcome(outcome))
-            {
-                StrategyActivity.SetOutcome(activity, outcome.IsSuccess ? "success" : "failure");
-                return outcome;
-            }
-
-            if (attempt == _options.MaxRetryAttempts)
-            {
-                break;
-            }
-
-            var retryNumber = attempt + 1;
-            var delay = _options.Delay.ComputeDelay(retryNumber, _options.UseJitter);
-            if (_options.MaxDelay.HasValue && delay > _options.MaxDelay.Value)
-            {
-                delay = _options.MaxDelay.Value;
-            }
-
-            ResilionTelemetry.RetryAttempts.Add(1, new(ResilionTelemetry.PipelineNameTag, context.PipelineName), new(ResilionTelemetry.OperationKeyTag, context.OperationKey));
-
-            if (_options.OnRetry is { } handler)
-            {
-                handler.InvokeSync(new RetryAttemptEvent<TResult>(retryNumber, delay, outcome, context));
-            }
-
-            if (delay > TimeSpan.Zero)
-            {
-                context.CancellationToken.WaitHandle.WaitOne(delay);
-                context.CancellationToken.ThrowIfCancellationRequested();
-            }
-        }
-
-        StrategyActivity.SetOutcome(activity, "retry_exhausted");
-        return outcome;
-    }
+        => RetryLoop.Execute(new TypedRetryPolicy<TResult>(_options), callback, context);
 }

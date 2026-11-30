@@ -1,8 +1,9 @@
 namespace Resilion.Http.Internal;
 
 /// <summary>
-/// Captures the root <see cref="IServiceProvider"/> so a pipeline built lazily can resolve
-/// services without capturing a scoped provider.
+/// Captures the root <see cref="IServiceProvider"/> for the handler factory, which runs in a
+/// scope but must resolve the request-replay mode — running the caller's configure delegate — from
+/// the root, and keys its replay cache by it.
 /// </summary>
 /// <remarks>
 /// <see cref="System.Net.Http.IHttpClientFactory"/> builds handler chains inside a dedicated scope
@@ -17,22 +18,6 @@ internal sealed class HttpResilienceRootProvider
     public HttpResilienceRootProvider(IServiceProvider services) => Services = services;
 
     internal IServiceProvider Services { get; }
-}
-
-/// <summary>
-/// A one-field holder bridging registration time to resolution time.
-/// </summary>
-/// <remarks>
-/// <c>ResiliencePipelineRegistry</c>'s factory signature has no <see cref="IServiceProvider"/>, so
-/// a pipeline that needs one has to reach it some other way. The handler factory assigns
-/// <see cref="Services"/> immediately before the <c>GetPipeline</c> call that can trigger the lazy
-/// build, which is the only thing that reads it — so the ordering is deterministic rather than
-/// hopeful. Concurrent first-resolution from two clients writes the same root provider, making the
-/// race benign.
-/// </remarks>
-internal sealed class RootProviderAccessor
-{
-    internal IServiceProvider? Services { get; set; }
 }
 
 /// <summary>

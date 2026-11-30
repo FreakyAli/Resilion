@@ -1,1 +1,4 @@
 #nullable enable
+Resilion.Http.HttpRetryAfter
+static Resilion.Http.HttpRetryAfter.GetDelay(Resilion.RetryDelayGeneratorArgs<System.Net.Http.HttpResponseMessage!> args) -> System.TimeSpan?
+static Resilion.Http.HttpRetryAfter.GetDelay(System.Net.Http.HttpResponseMessage? response) -> System.TimeSpan?

@@ -10,11 +10,14 @@ namespace Resilion;
 /// // Constant value — simplest case
 /// FallbackAction = "default"
 ///
-/// // Sync factory — compute from the failure
-/// FallbackAction = ctx => ComputeDefault(ctx.Exception)
+/// // Sync factory — compute from the failure. A bare lambda does not convert to a struct
+/// // (CS1660), so the factory must be a typed delegate.
+/// Func&lt;FallbackContext&lt;string&gt;, string&gt; compute = ctx => ComputeDefault(ctx.Exception);
+/// FallbackAction = compute
 ///
 /// // Async factory — call a cache or secondary service
-/// FallbackAction = async ctx => await cache.GetAsync("fallback-key")
+/// Func&lt;FallbackContext&lt;string&gt;, ValueTask&lt;string&gt;&gt; fromCache = async ctx => await cache.GetAsync("fallback-key");
+/// FallbackAction = fromCache
 /// </code>
 /// </example>
 public readonly struct FallbackAction<TResult>
@@ -59,9 +62,9 @@ public readonly struct FallbackAction<TResult>
     {
         if (_kind == FallbackKind.Async)
         {
-            // Copy to local to avoid struct 'this' capture in lambda.
-            var factory = _asyncFactory!;
-            return Task.Run(() => factory(context).AsTask()).GetAwaiter().GetResult();
+            // Inline on the calling thread with the SynchronizationContext cleared, so a factory
+            // that completes synchronously never leaves this thread; see SyncOverAsync.
+            return Internal.SyncOverAsync.Run(_asyncFactory!, context);
         }
 
         return _kind switch

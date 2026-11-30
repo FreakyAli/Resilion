@@ -1,1 +1,23 @@
 #nullable enable
+Resilion.Chaos.Configuration.ChaosBehaviorStrategyConfiguration
+Resilion.Chaos.Configuration.ChaosBehaviorStrategyConfiguration.ChaosBehaviorStrategyConfiguration() -> void
+Resilion.Chaos.Configuration.ChaosBehaviorStrategyConfiguration.InjectionRate.get -> double
+Resilion.Chaos.Configuration.ChaosBehaviorStrategyConfiguration.InjectionRate.set -> void
+Resilion.Chaos.Configuration.ChaosBehaviorStrategyConfiguration.ToOptions() -> Resilion.Chaos.ChaosBehaviorStrategyOptions!
+Resilion.Chaos.Configuration.ChaosFaultStrategyConfiguration
+Resilion.Chaos.Configuration.ChaosFaultStrategyConfiguration.ChaosFaultStrategyConfiguration() -> void
+Resilion.Chaos.Configuration.ChaosFaultStrategyConfiguration.InjectionRate.get -> double
+Resilion.Chaos.Configuration.ChaosFaultStrategyConfiguration.InjectionRate.set -> void
+Resilion.Chaos.Configuration.ChaosFaultStrategyConfiguration.ToOptions() -> Resilion.Chaos.ChaosFaultStrategyOptions!
+Resilion.Chaos.Configuration.ChaosLatencyStrategyConfiguration
+Resilion.Chaos.Configuration.ChaosLatencyStrategyConfiguration.ChaosLatencyStrategyConfiguration() -> void
+Resilion.Chaos.Configuration.ChaosLatencyStrategyConfiguration.InjectionRate.get -> double
+Resilion.Chaos.Configuration.ChaosLatencyStrategyConfiguration.InjectionRate.set -> void
+Resilion.Chaos.Configuration.ChaosLatencyStrategyConfiguration.Latency.get -> System.TimeSpan
+Resilion.Chaos.Configuration.ChaosLatencyStrategyConfiguration.Latency.set -> void
+Resilion.Chaos.Configuration.ChaosLatencyStrategyConfiguration.ToOptions() -> Resilion.Chaos.ChaosLatencyStrategyOptions!
+Resilion.Chaos.Configuration.ChaosOutcomeStrategyConfiguration
+Resilion.Chaos.Configuration.ChaosOutcomeStrategyConfiguration.ChaosOutcomeStrategyConfiguration() -> void
+Resilion.Chaos.Configuration.ChaosOutcomeStrategyConfiguration.InjectionRate.get -> double
+Resilion.Chaos.Configuration.ChaosOutcomeStrategyConfiguration.InjectionRate.set -> void
+Resilion.Chaos.Configuration.ChaosOutcomeStrategyConfiguration.ToOptions<TResult>() -> Resilion.Chaos.ChaosOutcomeStrategyOptions<TResult>!

@@ -28,6 +28,10 @@ So the binding types are a separate, one-way funnel:
 | `CircuitBreakerStrategyConfiguration` | `CircuitBreakerStrategyOptions`, `CircuitBreakerStrategyOptions<TResult>` |
 | `HedgingStrategyConfiguration` | `HedgingStrategyOptions<TResult>` |
 
+Chaos strategies have their own DTOs, in `Resilion.Chaos.Configuration` inside the chaos package —
+see [chaos.md](chaos.md#injection-rates-from-configuration). They bind the injection rate (and
+latency) but deliberately not `Enabled`.
+
 Each DTO's defaults mirror the options record it projects into, exactly. **Binding nothing is
 identical to passing no options at all.** Drift between the two would be a silent behaviour change,
 so `StrategyConfigurationDefaultsTests` asserts each pair field by field.

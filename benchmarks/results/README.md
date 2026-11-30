@@ -146,6 +146,37 @@ benchmark suite; the pipeline is now `Fallback → Timeout → Retry`, so it act
 one configured retry (with its 50ms linear delay) before falling back — which is what these
 numbers now measure honestly.
 
+## Retry loops (future-plans #27)
+
+All four retry loops — untyped/typed × async/sync — on the happy path and on a path that retries
+twice before succeeding (`RetryLoopBenchmarks`, `RetryDelay.None` so the loop is measured, not a
+timer). Run with `--job medium -f net8.0` on the same machine, back to back, once on the four
+independent loops and once on the shared `RetryLoop` that replaced them:
+
+| Benchmark | Four loops | Shared loop | + `DelayGenerator` (#63) | Allocated (all) |
+|-----------|-----------:|------------:|-------------------------:|----------------:|
+| Untyped, async, happy path | 134 ns | 133 ns | 130 ns | 192 B |
+| Untyped, sync, happy path | 54 ns | 62 ns | 61 ns | 192 B |
+| Typed, async, happy path | 125 ns | 127 ns | 126 ns | 192 B |
+| Typed, sync, happy path | 59 ns | 60 ns | 59 ns | 192 B |
+| Typed, async, two retries | 214 ns | 243 ns | 253 ns | 216 B |
+| Typed, sync, two retries | 83 ns | 93 ns | 100 ns (±11) | 216 B |
+
+The third column is the current code: #63 added a per-retry `DelayGenerator` check and passes the
+outcome into delay computation. It leaves the happy path untouched (the delay is only computed on
+a retry) and costs a further ~5 ns per retry, with no allocation.
+
+**The merge costs a few nanoseconds and no bytes, and that was accepted deliberately.** The loop is
+parameterized by a struct policy so the JIT specializes it, and the allocation column proves no
+closure was introduced. The remaining cost is shared-generic dispatch into the policy for
+reference-type results. Per retry it is ~5–15 ns beside a backoff delay that is normally
+milliseconds; in exchange there is one loop to change instead of four, which is what a fix to
+any one of them, or #63's outcome-aware delay, needs. The untyped exception-retry rows are
+omitted from the table: at ~87 µs they measure exception throwing, and they did not move.
+
+Full output: [`Resilion.Benchmarks.RetryLoopBenchmarks-report-github.md`](Resilion.Benchmarks.RetryLoopBenchmarks-report-github.md)
+(the current-code run).
+
 ## Circuit breaker under load
 
 | Benchmark | Mean | Allocated |

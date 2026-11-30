@@ -75,16 +75,12 @@ public static class ResilionHttpClientBuilderExtensions
         ArgumentNullException.ThrowIfNull(builder);
 
         var pipelineKey = PipelineKey(builder, "standard");
-        var accessor = Register(
-            builder,
-            pipelineKey,
-            acc => b => HttpPipelineFactory.ConfigureStandard(
-                b, configure, AccessorServices(acc, pipelineKey)));
+        Register(builder, pipelineKey, (b, sp) => HttpPipelineFactory.ConfigureStandard(b, configure, sp));
 
         // RequestReplay lives on the options, which are not materialised until the pipeline is
         // built — but the handler needs it at construction. Resolve it by building the options
         // once more here rather than reaching into the pipeline.
-        return AddHandler(builder, pipelineKey, accessor, sequentialAttempts: true, sp =>
+        return AddHandler(builder, pipelineKey, sequentialAttempts: true, sp =>
         {
             var probe = new HttpStandardResilienceOptions
             {
@@ -149,15 +145,11 @@ public static class ResilionHttpClientBuilderExtensions
         ArgumentNullException.ThrowIfNull(builder);
 
         var pipelineKey = PipelineKey(builder, "hedging");
-        var accessor = Register(
-            builder,
-            pipelineKey,
-            acc => b => HttpPipelineFactory.ConfigureHedging(
-                b, configure, AccessorServices(acc, pipelineKey)));
+        Register(builder, pipelineKey, (b, sp) => HttpPipelineFactory.ConfigureHedging(b, configure, sp));
 
         // Hedged attempts can overlap, so cloning is mandatory and eager disposal is unsafe.
         return AddHandler(
-            builder, pipelineKey, accessor,
+            builder, pipelineKey,
             sequentialAttempts: false,
             _ => HttpRequestReplay.CloneRequest);
     }
@@ -234,14 +226,10 @@ public static class ResilionHttpClientBuilderExtensions
         ArgumentNullException.ThrowIfNull(configure);
 
         var pipelineKey = PipelineKey(builder, key);
-        var accessor = Register(
-            builder,
-            pipelineKey,
-            acc => b => HttpPipelineFactory.ConfigureCustom(
-                b, configure, AccessorServices(acc, pipelineKey)));
+        Register(builder, pipelineKey, (b, sp) => HttpPipelineFactory.ConfigureCustom(b, configure, sp));
 
         // A caller-built pipeline may contain hedging, so attempts cannot be assumed sequential.
-        return AddHandler(builder, pipelineKey, accessor, sequentialAttempts: false, _ => requestReplay);
+        return AddHandler(builder, pipelineKey, sequentialAttempts: false, _ => requestReplay);
     }
 
     /// <summary>
@@ -257,28 +245,45 @@ public static class ResilionHttpClientBuilderExtensions
         => $"{builder.Name}/{kind}";
 
     /// <summary>
-    /// Registers the pipeline, handing the caller's factory an accessor it closes over.
+    /// Registers the pipeline with the shared registry, configured from the root provider.
     /// </summary>
-    private static RootProviderAccessor Register(
+    /// <remarks>
+    /// Uses the registry's <see cref="IServiceProvider"/>-taking factory, which receives the
+    /// provider the registry singleton was resolved from — the <strong>root</strong> provider, never
+    /// the ~2-minute scope <see cref="IHttpClientFactory"/> builds handler chains in. That is the
+    /// same provider the previous mutable accessor carried, but bound when the registry is
+    /// constructed rather than written by the handler factory just before resolving, so it is also
+    /// right when the pipeline is resolved without a handler (straight from the registry, or as a
+    /// keyed service), and when two containers are built from one <see cref="IServiceCollection"/>.
+    /// <para>
+    /// Registered through <c>ConfigureResiliencePipelineRegistry</c>, because
+    /// <c>AddResiliencePipeline</c> has no provider-taking overload. That phase runs before the
+    /// <c>AddResiliencePipeline</c> registrations, which changes nothing observable: registering
+    /// does not build, and no pipeline can be built until the registry has been constructed.
+    /// </para>
+    /// </remarks>
+    private static void Register(
         IHttpClientBuilder builder,
         string pipelineKey,
-        Func<RootProviderAccessor, Action<PipelineBuilder<HttpResponseMessage>>> configureFactory)
+        Action<PipelineBuilder<HttpResponseMessage>, IServiceProvider> configure)
     {
         ThrowIfKeyAlreadyRegistered(builder, pipelineKey);
 
-        var accessor = new RootProviderAccessor();
-
         builder.Services.TryAddSingleton<HttpResilienceRootProvider>();
         builder.Services.AddSingleton(new ResilionHttpPipelineMarker(pipelineKey));
-        builder.Services.AddResiliencePipeline<HttpResponseMessage>(pipelineKey, configureFactory(accessor));
+        builder.Services.ConfigureResiliencePipelineRegistry(registry =>
+            registry.RegisterPipeline(pipelineKey, configure));
 
-        return accessor;
+        // AddResiliencePipeline also registers every pipeline as a keyed singleton; keep that, so
+        // switching registration routes does not silently drop [FromKeyedServices] resolution.
+        builder.Services.TryAddKeyedSingleton<Pipeline<HttpResponseMessage>>(pipelineKey, static (sp, key) =>
+            sp.GetRequiredService<ResiliencePipelineRegistry<string>>()
+                .GetPipeline<HttpResponseMessage>((string)key!));
     }
 
     private static IHttpClientBuilder AddHandler(
         IHttpClientBuilder builder,
         string pipelineKey,
-        RootProviderAccessor accessor,
         bool sequentialAttempts,
         Func<IServiceProvider, HttpRequestReplay> resolveReplay)
     {
@@ -293,11 +298,7 @@ public static class ResilionHttpClientBuilderExtensions
 
         builder.AddHttpMessageHandler(sp =>
         {
-            // Assigned immediately before GetPipeline, which is the only call that can trigger the
-            // pipeline's lazy build that reads it. See RootProviderAccessor for why this indirection exists.
             var root = sp.GetRequiredService<HttpResilienceRootProvider>().Services;
-            accessor.Services = root;
-
             var replay = replayCache.GetValue(root, r => new Lazy<HttpRequestReplay>(() => resolveReplay(r)));
 
             var pipeline = sp.GetRequiredService<IPipelineProvider<string>>()
@@ -308,22 +309,6 @@ public static class ResilionHttpClientBuilderExtensions
 
         return builder;
     }
-
-    /// <summary>
-    /// Reads the root provider an accessor is holding, failing loudly if it is not there yet.
-    /// </summary>
-    /// <remarks>
-    /// The accessor is captured by the registration closure rather than looked up in a static
-    /// map. An earlier version keyed a static dictionary by pipeline key, which collides across
-    /// service collections: two containers in one process registering the same client name would
-    /// overwrite each other's accessor and cross-wire their root providers.
-    /// </remarks>
-    private static IServiceProvider AccessorServices(RootProviderAccessor accessor, string pipelineKey)
-        => accessor.Services
-            ?? throw new InvalidOperationException(
-                $"The root service provider for pipeline '{pipelineKey}' was not available when " +
-                "the pipeline was built. This should be unreachable: the handler factory assigns " +
-                "it immediately before resolving the pipeline.");
 
     /// <summary>
     /// Fails at registration time on a duplicate key, rather than letting the registry throw on

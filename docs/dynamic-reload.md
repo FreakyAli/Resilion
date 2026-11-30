@@ -171,15 +171,17 @@ concurrent `InvalidatePipeline` can return a pipeline built from options that we
 microseconds earlier. This is eventual consistency by design — the alternative is a lock on the
 hot path to make a configuration change land a few microseconds sooner.
 
-**A build that throws is cached, exception and all.** If the `configure` delegate throws — bad
-values from a reload, a service that was not ready — the `Lazy` holds that exception and every
-later `GetPipeline` for that key rethrows *the same* exception without re-running the factory. The
-pipeline stays broken until something invalidates it.
+**A build that throws is retried, but not on every call.** If the `configure` delegate throws —
+bad values from a reload, a service that was not ready — the registry remembers the failure for
+**one second**. Within that second every `GetPipeline` for the key rethrows *the same* exception,
+original stack trace intact, without re-running the factory; after it, the next `GetPipeline`
+runs the factory again, and a new failure starts a new second. So a transient failure heals on
+its own, while a factory that always throws runs at most once a second rather than on every call.
+`InvalidatePipeline` clears a remembered failure immediately.
 
-With reload wired up that resolves itself: the next options change invalidates the key and the
-following resolve rebuilds. Without reload it is permanent for the process lifetime, so validate
-configuration where it is bound rather than inside the factory. Tracked as
-[#67](future-plans.md).
+The second is timed by the container's `TimeProvider` when one is registered, so a
+`FakeTimeProvider` controls it in tests. Validating configuration where it is bound is still the
+better habit: a factory that throws costs every caller an exception until it stops throwing.
 
 ## See also
 

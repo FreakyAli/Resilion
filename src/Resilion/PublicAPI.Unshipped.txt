@@ -1,1 +1,23 @@
 #nullable enable
+Resilion.RetryDelayGeneratorArgs
+Resilion.RetryDelayGeneratorArgs.AttemptNumber.get -> int
+Resilion.RetryDelayGeneratorArgs.AttemptNumber.init -> void
+Resilion.RetryDelayGeneratorArgs.Context.get -> Resilion.ResilienceContext!
+Resilion.RetryDelayGeneratorArgs.Context.init -> void
+Resilion.RetryDelayGeneratorArgs.Exception.get -> System.Exception!
+Resilion.RetryDelayGeneratorArgs.Exception.init -> void
+Resilion.RetryDelayGeneratorArgs.RetryDelayGeneratorArgs() -> void
+Resilion.RetryDelayGeneratorArgs.RetryDelayGeneratorArgs(int AttemptNumber, System.Exception! Exception, Resilion.ResilienceContext! Context) -> void
+Resilion.RetryDelayGeneratorArgs<TResult>
+Resilion.RetryDelayGeneratorArgs<TResult>.AttemptNumber.get -> int
+Resilion.RetryDelayGeneratorArgs<TResult>.AttemptNumber.init -> void
+Resilion.RetryDelayGeneratorArgs<TResult>.Context.get -> Resilion.ResilienceContext!
+Resilion.RetryDelayGeneratorArgs<TResult>.Context.init -> void
+Resilion.RetryDelayGeneratorArgs<TResult>.Outcome.get -> Resilion.Outcome<TResult>
+Resilion.RetryDelayGeneratorArgs<TResult>.Outcome.init -> void
+Resilion.RetryDelayGeneratorArgs<TResult>.RetryDelayGeneratorArgs() -> void
+Resilion.RetryDelayGeneratorArgs<TResult>.RetryDelayGeneratorArgs(int AttemptNumber, Resilion.Outcome<TResult> Outcome, Resilion.ResilienceContext! Context) -> void
+Resilion.RetryStrategyOptions.DelayGenerator.get -> System.Func<Resilion.RetryDelayGeneratorArgs, System.TimeSpan?>?
+Resilion.RetryStrategyOptions.DelayGenerator.init -> void
+Resilion.RetryStrategyOptions<TResult>.DelayGenerator.get -> System.Func<Resilion.RetryDelayGeneratorArgs<TResult>, System.TimeSpan?>?
+Resilion.RetryStrategyOptions<TResult>.DelayGenerator.init -> void
