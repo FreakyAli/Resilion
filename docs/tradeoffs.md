@@ -88,18 +88,27 @@ registration for two plus an extra source. Benchmark it before assuming it wins.
 
 ---
 
-## ~~Per-call delegate allocation in pipeline chain~~ — MOVED
+## ~~Per-call delegate allocation in pipeline chain~~ (FIXED, future-plans #4)
 
-This was tracked simultaneously here as an accepted imperfection *and* in
-[future-plans.md](future-plans.md) as an open improvement, so the repo claimed both that the fix was
-worse than the problem and that the fix was planned. It now lives in one place only:
-[future-plans.md](future-plans.md) as **#4** (P2, unscheduled), which records the benchmark that
-would settle it and the decision rule for closing it as "measured, won't fix".
+Each strategy used to receive a closure, `ctx => _next.ExecuteAsync(callback, ctx)`, built per
+call, so N strategies cost N closures plus N delegates, about 96 bytes each. The chain is now
+pre-composed: every component builds its "next" delegate once and reads the user's callback from
+an internal slot on the context. The chain itself now adds nothing per strategy; what remains is
+per call, plus whatever an individual strategy needs, such as the timeout costs described above. See
+[architecture.md](architecture.md#per-call-pipeline-overhead-the-pre-composed-chain) for how, and
+for the rules that keep the slot safe.
 
-The short version, for anyone who arrived here from a link: each `StrategyComponent` creates a
-closure `ctx => _next.ExecuteAsync(callback, ctx)` per execution, so N strategies means N small
-closure allocations per call. This is inherent to the middleware pattern and Polly v8 has the same
-cost. If you think it matters for your workload — unlikely below 100K+ executions/sec with no I/O —
-reduce pipeline depth or use `ExecuteOutcomeAsync` with a manually composed chain.
+**What remains, and why it is accepted.** Three shapes still take the closure path, by design:
 
-**Location:** [PipelineComponent.cs](../src/Resilion/Internal/PipelineComponent.cs) — `StrategyComponent.ExecuteAsync`
+- **After a custom strategy.** A custom strategy may call `next` with a context of its own, which
+  would not carry the slot, so it, and everything after it in the chain, gets per-call closures.
+- **Inside `AddPipeline`.** A composed pipeline's components are shared with its standalone use and
+  cannot assume the slot holds their callback.
+- **A second execution on the same context** while the first is still running: a callback that
+  executes another pipeline with the context it was given.
+
+Each fallback is exactly the old behaviour, so the cost of an unusual shape is the old allocation,
+never a wrong callback. The per-call terminal closure that wraps your delegate (and its state) is
+still allocated once per call in every case; removing it would mean changing the execute API.
+
+**Measured:** standard HTTP handler 2,240 B to 1,832 B per call (2,952 B to 2,376 B and 7% faster with a retry); typed retry 192 B to 96 B; 64 calls in flight 4.34 KB to 3.94 KB, with 12% fewer Gen0 collections. The one regression, an untyped four-strategy pipeline ~4% slower while allocating 26% less, is explained in [benchmarks/results](../benchmarks/results/README.md#pre-composed-chain-future-plans-4).

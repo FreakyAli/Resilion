@@ -250,4 +250,26 @@ public class ResilienceEventHandlerTests
 
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
     }
+
+    // ──────────────────────────────────────────────────────────────────
+    // Public surface (future-plans #64)
+    // ──────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void InvokeSync_IsPublic_SoCustomStrategiesCanUseIt()
+    {
+        var method = typeof(ResilienceEventHandlerExtensions).GetMethod(nameof(ResilienceEventHandlerExtensions.InvokeSync));
+
+        Assert.True(typeof(ResilienceEventHandlerExtensions).IsPublic);
+        Assert.NotNull(method);
+        Assert.True(method!.IsPublic);
+    }
+
+    [Fact]
+    public void InvokeSync_NullHandler_Throws()
+    {
+        ResilienceEventHandler<TestEvent>? handler = null;
+
+        Assert.Throws<ArgumentNullException>(() => handler!.InvokeSync(new TestEvent("x")));
+    }
 }

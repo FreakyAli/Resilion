@@ -8,6 +8,12 @@ namespace Resilion.RateLimiting;
 /// </summary>
 internal sealed class RateLimiterStrategy : Strategy
 {
+    /// <inheritdoc/>
+    internal override bool MayInvokeCallbackConcurrently => false;
+
+    /// <inheritdoc/>
+    internal override bool PassesContextThrough => true;
+
     private readonly RateLimiterStrategyOptions _options;
 
     internal RateLimiterStrategy(RateLimiterStrategyOptions options)

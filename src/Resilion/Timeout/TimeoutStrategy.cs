@@ -7,6 +7,12 @@ namespace Resilion;
 /// </summary>
 internal sealed class TimeoutStrategy : Strategy
 {
+    /// <inheritdoc/>
+    internal override bool MayInvokeCallbackConcurrently => false;
+
+    /// <inheritdoc/>
+    internal override bool PassesContextThrough => true;
+
     private readonly TimeoutStrategyOptions _options;
     private readonly TimeProvider _timeProvider;
 

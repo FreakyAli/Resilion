@@ -40,22 +40,43 @@ public delegate ValueTask ResilienceEventHandler<TArgs>(TArgs args);
 /// <summary>
 /// Invocation helpers for <see cref="ResilienceEventHandler{TArgs}"/>.
 /// </summary>
-internal static class ResilienceEventHandlerExtensions
+public static class ResilienceEventHandlerExtensions
 {
     /// <summary>
-    /// Runs a handler to completion on the calling thread, for the synchronous execution paths.
+    /// Runs a handler to completion on the calling thread, for a synchronous execution path.
     /// </summary>
+    /// <typeparam name="TArgs">The event arguments type.</typeparam>
+    /// <param name="handler">The handler to run.</param>
+    /// <param name="args">The event arguments.</param>
     /// <remarks>
-    /// The deadlock handling — clearing the <see cref="SynchronizationContext"/>, and escaping to
-    /// the pool under a non-default <see cref="TaskScheduler"/> — lives in
-    /// <see cref="Internal.SyncOverAsync"/>, shared with asynchronous fallback factories so the two
-    /// cannot drift. A synchronous handler — one that returns <c>default</c> — still completes
-    /// inline with no thread hop and no allocation.
+    /// <para>
+    /// This is what every built-in strategy's <c>Execute</c> uses to invoke a user's callback, and
+    /// it is public so a custom strategy can do the same. Calling
+    /// <c>handler(args).GetAwaiter().GetResult()</c> instead deadlocks when the handler awaits
+    /// under a WPF, WinForms or legacy ASP.NET <see cref="SynchronizationContext"/>, or under a
+    /// single-threaded <see cref="TaskScheduler"/>: its continuation is queued to the very thread
+    /// that is blocked waiting for it.
+    /// </para>
+    /// <para>
+    /// A handler that completes synchronously — one that returns <c>default</c> — runs inline with
+    /// no thread hop and no allocation. One that suspends runs with the
+    /// <see cref="SynchronizationContext"/> cleared, so its continuations resume on the thread
+    /// pool; only under a non-default <see cref="TaskScheduler"/>, where clearing cannot help, is
+    /// it run on the pool from the start. The caller's context is restored afterwards. An
+    /// exception from the handler propagates to the caller.
+    /// </para>
+    /// <para>
+    /// On an asynchronous path, just <c>await handler(args)</c>.
+    /// </para>
     /// </remarks>
-    internal static void InvokeSync<TArgs>(this ResilienceEventHandler<TArgs> handler, TArgs args)
-        => Internal.SyncOverAsync.Run(
+    /// <exception cref="ArgumentNullException"><paramref name="handler"/> is <c>null</c>.</exception>
+    public static void InvokeSync<TArgs>(this ResilienceEventHandler<TArgs> handler, TArgs args)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        Internal.SyncOverAsync.Run(
             static s => AsCompletion(s.Handler(s.Args)),
             (Handler: handler, Args: args));
+    }
 
     // Adapts the handler's non-generic ValueTask to the ValueTask<T> SyncOverAsync works with.
     // A successfully completed task maps to a completed ValueTask<bool> — a struct, so the inline

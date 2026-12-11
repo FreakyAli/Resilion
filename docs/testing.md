@@ -48,6 +48,64 @@ public async Task Timeout_Fires_After_Configured_Duration()
 }
 ```
 
+### The synchronous path too
+
+`Execute()` delays — retry backoff, injected chaos latency — use the same `TimeProvider`. The
+difference is that the calling thread is the one blocked, so it cannot advance the clock itself:
+run the call on another thread and advance from the test. Advance in a loop, because the first
+`Advance` can land before the blocked thread has created its timer.
+
+```csharp
+[Fact]
+public void Sync_Retry_Waits_On_The_Fake_Clock()
+{
+    var time = new FakeTimeProvider();
+    var calls = 0;
+    var pipeline = Pipeline.Create(b =>
+    {
+        b.TimeProvider = time;
+        b.AddRetry(new RetryStrategyOptions
+        {
+            MaxRetryAttempts = 1,
+            Delay = RetryDelay.Constant(TimeSpan.FromHours(1)),
+            UseJitter = false,
+        });
+    });
+
+    using var firstAttempt = new ManualResetEventSlim();
+    Exception? failure = null;
+    var thread = new Thread(() =>
+    {
+        try
+        {
+            pipeline.Execute(_ =>
+            {
+                if (++calls == 1)
+                {
+                    firstAttempt.Set();
+                    throw new InvalidOperationException();
+                }
+                return "ok";
+            });
+        }
+        catch (Exception ex)
+        {
+            failure = ex;                           // an unhandled exception here would crash the test host
+        }
+    })
+    { IsBackground = true };                        // never keeps the test host alive
+    thread.Start();
+
+    Assert.True(firstAttempt.Wait(TimeSpan.FromSeconds(10)), "The first attempt never ran.");
+    Assert.False(thread.Join(200));                 // past the first attempt, and an hour of fake time has not passed
+    var deadline = DateTime.UtcNow.AddSeconds(10);  // bounded, in case the wait ignores the fake clock
+    while (!thread.Join(10) && DateTime.UtcNow < deadline) time.Advance(TimeSpan.FromHours(1));
+    Assert.False(thread.IsAlive, "The retry did not wait on the fake clock.");
+    Assert.Null(failure);
+    Assert.Equal(2, calls);
+}
+```
+
 ## Testing retry behavior
 
 ```csharp

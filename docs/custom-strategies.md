@@ -118,13 +118,66 @@ public sealed class CachingStrategy<T> : Strategy<T>
 }
 ```
 
+## Invoking a user's callback
+
+A strategy that takes a callback in its options — an `OnSomething` of type
+`ResilienceEventHandler<TArgs>` — awaits it on the async path. On the sync path, use
+**`InvokeSync`**, the same helper every built-in strategy uses:
+
+```csharp
+public sealed record AuditStrategyOptions
+{
+    public ResilienceEventHandler<AuditEvent>? OnExecuted { get; init; }
+}
+
+public sealed class AuditStrategy(AuditStrategyOptions options) : Strategy
+{
+    protected override async ValueTask<Outcome<TResult>> ExecuteAsync<TResult>(
+        Func<ResilienceContext, ValueTask<Outcome<TResult>>> callback, ResilienceContext context)
+    {
+        var outcome = await callback(context).ConfigureAwait(false);
+        if (options.OnExecuted is { } handler)
+        {
+            await handler(new AuditEvent(outcome.IsSuccess, context)).ConfigureAwait(false);
+        }
+        return outcome;
+    }
+
+    protected override Outcome<TResult> Execute<TResult>(
+        Func<ResilienceContext, Outcome<TResult>> callback, ResilienceContext context)
+    {
+        var outcome = callback(context);
+        options.OnExecuted?.InvokeSync(new AuditEvent(outcome.IsSuccess, context));
+        return outcome;
+    }
+}
+```
+
+Do **not** write `handler(args).GetAwaiter().GetResult()` on the sync path. If the user's handler
+awaits under a WPF, WinForms or legacy ASP.NET `SynchronizationContext`, or a single-threaded
+`TaskScheduler`, its continuation is queued to the thread that is blocked waiting for it, and the
+call never returns. `InvokeSync` clears the context for the duration of the call (escaping to the
+thread pool only under a non-default scheduler), restores it afterwards, and costs nothing for a
+handler that returns `default`.
+
 ## Key points
 
 - `callback` is the next strategy in the chain (or the user delegate if this is the innermost strategy)
 - Always call `callback` unless you're short-circuiting (e.g., cache hit)
 - Use `ConfigureAwait(false)` on awaits in library code
-- Override `Execute` for true sync support; default falls back to sync-over-async
+- Override `Execute` for true sync support. The default runs your `ExecuteAsync` sync-over-async,
+  and **throws** `InvalidOperationException` under a `SynchronizationContext` rather than risk a
+  deadlock
+- On the sync path, invoke a user's `ResilienceEventHandler<TArgs>` with `InvokeSync`, never
+  `.GetAwaiter().GetResult()` — see [above](#invoking-a-users-callback)
 - Implement `IDisposable` (inherited from `Strategy`) if you hold resources
+- A custom strategy costs one closure per call, and so does each strategy after it in the chain.
+  Built-in strategies share a pre-composed chain that allocates nothing per strategy; that relies on
+  the strategy calling `next` with the context it was given, which the library cannot verify for
+  yours. See [architecture.md](architecture.md#per-call-pipeline-overhead-the-pre-composed-chain)
+- A pipeline containing a custom strategy reports `MayRunAttemptsConcurrently == true`, because
+  the library cannot tell whether your strategy overlaps attempts. In `Resilion.Http` that means
+  discarded responses are disposed at the end of the call rather than eagerly
 - Pass `context.CancellationToken` to any async operations you call
 
 ## Compared to Polly

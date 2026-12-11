@@ -5,6 +5,12 @@ namespace Resilion.Chaos;
 /// </summary>
 internal sealed class ChaosBehaviorStrategy : Strategy
 {
+    /// <inheritdoc/>
+    internal override bool MayInvokeCallbackConcurrently => false;
+
+    /// <inheritdoc/>
+    internal override bool PassesContextThrough => true;
+
     private const string StrategyName = "behavior";
 
     private readonly ChaosBehaviorStrategyOptions _options;

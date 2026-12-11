@@ -392,4 +392,71 @@ public class FallbackStrategyTests
         var ex = Assert.Throws<NotImplementedException>(() => ExecuteFailing(pipeline));
         Assert.Equal("factory broke", ex.Message);
     }
+
+    // ──────────────────────────────────────────────────────────────────
+    // Bare lambdas via From / FromAsync (future-plans #72)
+    // ──────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task From_BareLambda_ComputesFallbackFromTheFailure()
+    {
+        // `FallbackAction = ctx => ...` is CS1660; this is the form that compiles.
+        var pipeline = Pipeline.Create<string>(b => b.AddFallback(new FallbackStrategyOptions<string>
+        {
+            FallbackAction = FallbackAction<string>.From(ctx => $"fallback: {ctx.Exception?.Message}"),
+        }));
+
+        var result = await pipeline.ExecuteAsync(_ =>
+            throw new InvalidOperationException("boom"));
+
+        Assert.Equal("fallback: boom", result);
+    }
+
+    [Fact]
+    public async Task FromAsync_BareAsyncLambda_ComputesFallback()
+    {
+        var pipeline = Pipeline.Create<string>(b => b.AddFallback(new FallbackStrategyOptions<string>
+        {
+            FallbackAction = FallbackAction<string>.FromAsync(async ctx =>
+            {
+                await Task.Yield();
+                return $"async fallback: {ctx.Exception?.Message}";
+            }),
+        }));
+
+        var result = await pipeline.ExecuteAsync(_ =>
+            throw new InvalidOperationException("boom"));
+
+        Assert.Equal("async fallback: boom", result);
+    }
+
+    [Fact]
+    public void From_And_FromAsync_WorkOnTheSyncPath()
+    {
+        var sync = Pipeline.Create<string>(b => b.AddFallback(new FallbackStrategyOptions<string>
+        {
+            FallbackAction = FallbackAction<string>.From(_ => "sync"),
+        }));
+        var async = Pipeline.Create<string>(b => b.AddFallback(new FallbackStrategyOptions<string>
+        {
+            FallbackAction = FallbackAction<string>.FromAsync(_ => new ValueTask<string>("async")),
+        }));
+
+        Assert.Equal("sync", sync.Execute(_ => throw new InvalidOperationException()));
+        Assert.Equal("async", async.Execute(_ => throw new InvalidOperationException()));
+    }
+
+    [Fact]
+    public void From_NullFactory_Throws()
+    {
+        Assert.Throws<ArgumentNullException>(() => FallbackAction<string>.From(null!));
+        Assert.Throws<ArgumentNullException>(() => FallbackAction<string>.FromAsync(null!));
+    }
+
+    [Fact]
+    public void From_ProducesAConfiguredAction()
+    {
+        Assert.True(FallbackAction<int>.From(_ => 1).HasValue);
+        Assert.True(FallbackAction<int>.FromAsync(_ => new ValueTask<int>(1)).HasValue);
+    }
 }

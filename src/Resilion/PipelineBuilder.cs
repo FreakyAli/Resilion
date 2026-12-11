@@ -333,6 +333,18 @@ internal sealed class DelegatingComponent : PipelineComponent
         _next = next;
     }
 
+    internal override bool MayRunAttemptsConcurrently
+        => _inner.MayRunAttemptsConcurrently || _next.MayRunAttemptsConcurrently;
+
+    // A composed pipeline's components are shared with that pipeline's own standalone use, so
+    // they cannot assume the terminal in the slot is theirs. The nested segment, and everything
+    // after it, runs the closure-based chain — exactly the pre-#4 behaviour for AddPipeline.
+    internal override ValueTask<Outcome<TResult>> ExecuteChainAsync<TResult>(ResilienceContext context)
+        => ExecuteAsync((Func<ResilienceContext, ValueTask<Outcome<TResult>>>)context.ChainTerminal!, context);
+
+    internal override Outcome<TResult> ExecuteChain<TResult>(ResilienceContext context)
+        => Execute((Func<ResilienceContext, Outcome<TResult>>)context.ChainTerminal!, context);
+
     internal override ValueTask<Outcome<TResult>> ExecuteAsync<TResult>(
         Func<ResilienceContext, ValueTask<Outcome<TResult>>> callback,
         ResilienceContext context)

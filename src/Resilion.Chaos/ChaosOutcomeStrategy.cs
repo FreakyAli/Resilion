@@ -5,6 +5,12 @@ namespace Resilion.Chaos;
 /// </summary>
 internal sealed class ChaosOutcomeStrategy<TResult> : Strategy<TResult>
 {
+    /// <inheritdoc/>
+    internal override bool MayInvokeCallbackConcurrently => false;
+
+    /// <inheritdoc/>
+    internal override bool PassesContextThrough => true;
+
     private const string StrategyName = "outcome";
 
     private readonly ChaosOutcomeStrategyOptions<TResult> _options;

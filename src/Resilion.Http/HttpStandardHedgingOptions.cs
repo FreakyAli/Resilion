@@ -4,7 +4,8 @@ using Resilion.RateLimiting;
 namespace Resilion.Http;
 
 /// <summary>
-/// Options for <c>AddStandardHedgingHandler</c>.
+/// Options for <c>AddStandardHedgingHandler</c> and
+/// <see cref="HttpPipelineBuilderExtensions.AddStandardHedgingStrategies(PipelineBuilder{HttpResponseMessage}, Action{HttpStandardHedgingOptions})"/>.
 /// </summary>
 /// <remarks>
 /// The resulting pipeline, outermost first, is
@@ -14,7 +15,9 @@ namespace Resilion.Http;
 /// <para>
 /// There is no request-replay setting: hedged attempts can run concurrently and cannot share one
 /// <c>HttpRequestMessage</c>, so this handler always clones per attempt, which means it always
-/// buffers the request body in memory. Do not use it for large or streaming uploads.
+/// buffers the request body in memory. Do not use it for large or streaming uploads. Composed
+/// into <c>AddResilienceHandler</c> with <c>AddStandardHedgingStrategies</c>, the handler must
+/// be added with <see cref="HttpRequestReplay.CloneRequest"/>, or building the pipeline throws.
 /// </para>
 /// <para>
 /// All attempts target the same URI. Per-endpoint hedging is not supported.

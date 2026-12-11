@@ -371,18 +371,5 @@ public class StandardResilienceHandlerTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
-    [Fact]
-    public void Sync_Send_ThrowsNotSupported()
-    {
-        var stub = StubHttpMessageHandler.WithStatuses(HttpStatusCode.OK);
-        var (provider, client) = TestClientFactory.Build(stub, b => b.AddStandardResilienceHandler());
-        using var _ = provider;
-
-        // Must throw rather than silently bypassing the pipeline via DelegatingHandler.Send.
-        using var request = new HttpRequestMessage(HttpMethod.Get, Endpoint);
-        var ex = Assert.Throws<NotSupportedException>(() => client.Send(request));
-
-        Assert.Contains("SendAsync", ex.Message);
-        Assert.Equal(0, stub.Sends);
-    }
+    // Synchronous HttpClient.Send is covered by SyncSendTests.
 }

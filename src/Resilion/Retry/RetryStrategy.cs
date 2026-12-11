@@ -6,6 +6,12 @@ namespace Resilion;
 /// <remarks>The loop itself is shared with the typed strategy; see <see cref="RetryLoop"/>.</remarks>
 internal sealed class RetryStrategy : Strategy
 {
+    /// <inheritdoc/>
+    internal override bool MayInvokeCallbackConcurrently => false;
+
+    /// <inheritdoc/>
+    internal override bool PassesContextThrough => true;
+
     private readonly RetryStrategyOptions _options;
     private readonly TimeProvider _timeProvider;
 
@@ -23,7 +29,7 @@ internal sealed class RetryStrategy : Strategy
     protected internal override Outcome<TResult> Execute<TResult>(
         Func<ResilienceContext, Outcome<TResult>> callback,
         ResilienceContext context)
-        => RetryLoop.Execute(new UntypedRetryPolicy<TResult>(_options), callback, context);
+        => RetryLoop.Execute(new UntypedRetryPolicy<TResult>(_options), callback, context, _timeProvider);
 }
 
 /// <summary>
@@ -32,6 +38,12 @@ internal sealed class RetryStrategy : Strategy
 /// <remarks>The loop itself is shared with the non-generic strategy; see <see cref="RetryLoop"/>.</remarks>
 internal sealed class RetryStrategy<TResult> : Strategy<TResult>
 {
+    /// <inheritdoc/>
+    internal override bool MayInvokeCallbackConcurrently => false;
+
+    /// <inheritdoc/>
+    internal override bool PassesContextThrough => true;
+
     private readonly RetryStrategyOptions<TResult> _options;
     private readonly TimeProvider _timeProvider;
 
@@ -49,5 +61,5 @@ internal sealed class RetryStrategy<TResult> : Strategy<TResult>
     protected internal override Outcome<TResult> Execute(
         Func<ResilienceContext, Outcome<TResult>> callback,
         ResilienceContext context)
-        => RetryLoop.Execute(new TypedRetryPolicy<TResult>(_options), callback, context);
+        => RetryLoop.Execute(new TypedRetryPolicy<TResult>(_options), callback, context, _timeProvider);
 }

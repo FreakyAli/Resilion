@@ -62,7 +62,8 @@ Two things to know:
 - **To opt out**, set `DelayGenerator = _ => null`. Replacing `o.Retry` wholesale does *not* opt
   out: like `ShouldHandle`, a null `DelayGenerator` gets the HTTP default when the pipeline is built.
 
-In a pipeline you build with `AddResilienceHandler`, assign it yourself:
+`AddStandardResilienceStrategies` applies it too. In a retry you build yourself with
+`AddResilienceHandler`, assign it explicitly:
 
 ```csharp
 pb.AddRetry(new RetryStrategyOptions<HttpResponseMessage>
@@ -150,6 +151,41 @@ services.AddHttpClient("api").AddResilienceHandler("my-pipeline", pb => pb
 Several handlers can be added to one client under different keys; they nest in registration order,
 outermost first. Registering the same key twice on the same client throws at registration time.
 
+### Extending the standard pipeline
+
+To keep the standard pipeline *and* add to it — chaos injection being the usual reason — start a
+custom pipeline with `AddStandardResilienceStrategies()` (or `AddStandardHedgingStrategies()`) and
+add after it:
+
+```csharp
+services.AddHttpClient("api").AddResilienceHandler("api-chaos", b => b
+    .AddStandardResilienceStrategies(o => o.Retry = o.Retry with { MaxRetryAttempts = 5 })
+    .AddChaosOutcome(new ChaosOutcomeStrategyOptions<HttpResponseMessage>
+    {
+        InjectionRate = 0.1,
+        OutcomeGenerator = _ => Outcome<HttpResponseMessage>.FromResult(
+            new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)),
+    }));   // added last = innermost, so the standard retry sees the injected 503
+```
+
+These are the same code `AddStandardResilienceHandler` and `AddStandardHedgingHandler` run, not a
+copy: same strategies, same order, same HTTP defaults (transient predicate, `Retry-After`), same
+validation. What you add afterwards sits innermost, inside the attempt timeout. The differences
+are those of `AddResilienceHandler` itself:
+
+- **Request replay is the handler's `requestReplay` argument**, not `o.RequestReplay`. Setting the
+  option inside the configure delegate throws, rather than being silently ignored:
+  `AddResilienceHandler("std", b => b.AddStandardResilienceStrategies(), HttpRequestReplay.CloneRequest)`.
+- **`AddStandardHedgingStrategies` requires `CloneRequest`**, as the hedging handler always clones;
+  under `ReuseRequest` it throws.
+- **`o.TimeProvider` applies to the standard strategies only.** Set `b.TimeProvider` to change the
+  clock for the whole pipeline. (A `TimeProvider` registered in DI seeds both.)
+- **Telemetry is named `<client>/<key>`**, not `<client>/standard`.
+
+The two building blocks are extensions on `PipelineBuilder<HttpResponseMessage>` in the
+`Resilion.Http` namespace, so they also work in a pipeline built outside any handler — where
+request replay simply does not apply.
+
 ## Request replay
 
 Controls whether each attempt sends your request or a copy.
@@ -174,9 +210,16 @@ concurrent attempts cannot share one `HttpRequestMessage`.
 
 ## Response disposal
 
-Responses from attempts that lose — a retried 500, a hedged straggler — are disposed for you, as
-soon as the next attempt starts where attempts cannot overlap. An undisposed response holds its
-connection, so without this a retry-heavy client exhausts the pool.
+Responses from attempts that lose — a retried 500, a hedged straggler — are disposed for you. An
+undisposed response holds its connection, so without this a retry-heavy client exhausts the pool.
+
+*When* depends on the pipeline, and is decided by asking it
+(`Pipeline.MayRunAttemptsConcurrently`). If its attempts can never overlap — retry, the standard
+pipeline, sequential hedging, anything built only from built-in strategies other than parallel or
+latency hedging — a discarded response is disposed as soon as the next attempt starts. That is after the retry
+delay, so it still holds its connection through the backoff, but not through the attempts after. If they can — parallel or latency hedging, or a
+custom strategy the library cannot inspect — disposal waits until the call completes, since
+another attempt may still be reading. Nothing leaks either way.
 
 The response you receive is yours; dispose it as usual.
 
@@ -198,7 +241,8 @@ Generated clients that only catch `HttpRequestException` will see types they do 
 
 ## Telemetry
 
-Metrics and spans carry `pipeline.name = "<client>/<kind>"` (for example `api/standard`) and
+Metrics and spans carry `pipeline.name = "<client>/<kind>"` (for example `api/standard`; an
+`AddResilienceHandler` pipeline uses its key, as in `api/api-chaos`) and
 `operation.key` set to the HTTP method. The method, not the URI — a URI would make the tag's
 cardinality unbounded. See [telemetry.md](telemetry.md).
 
@@ -224,10 +268,37 @@ Setting `o.TimeProvider` explicitly wins over the container. See [testing.md](te
 refresh, per-try logging — goes *after* the resilience handler; one that must run **once** goes
 before it.
 
+## Synchronous `Send`
+
+`HttpClient.Send` goes through the pipeline exactly as `SendAsync` does — retries, timeouts,
+circuit breaker, rate limiter, `Retry-After`, request replay and response disposal — on the
+synchronous path all the way down: each attempt calls the inner handler's own `Send`, and nothing
+blocks on a task. Retry waits are measured by the pipeline's `TimeProvider`, so a
+`FakeTimeProvider` drives them in tests.
+
+Three cases still refuse, loudly, rather than quietly doing something weaker:
+
+- **`AddStandardHedgingHandler` in parallel or latency mode** (latency, 2 s, is the default) or with
+  a `HedgingDelayGenerator` throws `NotSupportedException`. Synchronous hedging can only run one
+  attempt after another, which would silently remove the hedge. Use `SendAsync`, or set
+  `Hedging.HedgingDelay = Timeout.InfiniteTimeSpan` for sequential hedging, which `Send` supports.
+  The check runs before a rate-limiter permit is taken or the body is buffered.
+- **A custom `AddResilienceHandler` pipeline with non-sequential hedging** — including one built
+  from `AddStandardHedgingStrategies` — throws core's `InvalidOperationException` ("Parallel and
+  latency hedging modes require async execution"). The handler cannot inspect a pipeline you
+  built, so the strategy's own guard is what fires. Nothing is sent.
+- **`CloneRequest` with content that has no synchronous serializer.** Cloning on `Send` buffers the
+  body with `HttpContent.CopyTo`, the same synchronous serialization `SocketsHttpHandler.Send` uses
+  to transmit it. Every built-in content type supports it; a custom `HttpContent` that does not
+  throws the BCL's `NotSupportedException` before anything is sent — as it would on a plain
+  `HttpClient.Send` with no handler at all. Note also that, unlike `SendAsync`, cloning on `Send`
+  does not leave the original content buffered, so a non-seekable `StreamContent` on your request
+  is consumed.
+
+Every inner handler must itself support `Send`; the default `HttpMessageHandler.Send` throws.
+`Send` does not deadlock under a `SynchronizationContext`.
+
 ## Known limitations
 
-- **No synchronous `HttpClient.Send`.** It throws `NotSupportedException`. Silently bypassing the
-  pipeline would be worse, and a correct sync path needs a synchronous outcome-returning execute
-  in core.
 - **No per-endpoint hedging.** All hedged attempts target the same URI.
 - **No per-request configuration.** The pipeline is built once per client and cached.

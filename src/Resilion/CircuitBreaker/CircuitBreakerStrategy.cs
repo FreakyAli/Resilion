@@ -7,6 +7,12 @@ namespace Resilion;
 /// </summary>
 internal sealed class CircuitBreakerStrategy : Strategy
 {
+    /// <inheritdoc/>
+    internal override bool MayInvokeCallbackConcurrently => false;
+
+    /// <inheritdoc/>
+    internal override bool PassesContextThrough => true;
+
     private readonly CircuitBreakerStrategyOptions _options;
     private readonly CircuitBreakerStateMachine _machine;
 

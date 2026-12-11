@@ -16,15 +16,46 @@ internal sealed class TrackingHttpContent : HttpContent
 
     internal int Serializations => Volatile.Read(ref _serializations);
 
+    /// <summary>How many of <see cref="Serializations"/> went through the synchronous path.</summary>
+    internal int SyncSerializations => Volatile.Read(ref _syncSerializations);
+
+    private int _syncSerializations;
+
     protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
     {
         Interlocked.Increment(ref _serializations);
         return stream.WriteAsync(_body, 0, _body.Length);
     }
 
+    protected override void SerializeToStream(
+        Stream stream,
+        TransportContext? context,
+        CancellationToken cancellationToken)
+    {
+        Interlocked.Increment(ref _serializations);
+        Interlocked.Increment(ref _syncSerializations);
+        stream.Write(_body, 0, _body.Length);
+    }
+
     protected override bool TryComputeLength(out long length)
     {
         length = _body.Length;
+        return true;
+    }
+}
+
+/// <summary>
+/// Content with only an asynchronous serializer, like a third-party <see cref="HttpContent"/> that
+/// never implemented the synchronous one.
+/// </summary>
+internal sealed class AsyncOnlyHttpContent : HttpContent
+{
+    protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        => stream.WriteAsync(new byte[] { 1, 2, 3 }, 0, 3);
+
+    protected override bool TryComputeLength(out long length)
+    {
+        length = 3;
         return true;
     }
 }

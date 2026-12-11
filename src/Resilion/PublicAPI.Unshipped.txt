@@ -1,4 +1,6 @@
 #nullable enable
+Resilion.Pipeline.ExecuteOutcome<TResult, TState>(System.Func<TState, Resilion.ResilienceContext!, Resilion.Outcome<TResult>>! action, TState state, Resilion.ResilienceContext! context) -> Resilion.Outcome<TResult>
+Resilion.Pipeline<TResult>.ExecuteOutcome<TState>(System.Func<TState, Resilion.ResilienceContext!, Resilion.Outcome<TResult>>! action, TState state, Resilion.ResilienceContext! context) -> Resilion.Outcome<TResult>
 Resilion.RetryDelayGeneratorArgs
 Resilion.RetryDelayGeneratorArgs.AttemptNumber.get -> int
 Resilion.RetryDelayGeneratorArgs.AttemptNumber.init -> void
@@ -21,3 +23,9 @@ Resilion.RetryStrategyOptions.DelayGenerator.get -> System.Func<Resilion.RetryDe
 Resilion.RetryStrategyOptions.DelayGenerator.init -> void
 Resilion.RetryStrategyOptions<TResult>.DelayGenerator.get -> System.Func<Resilion.RetryDelayGeneratorArgs<TResult>, System.TimeSpan?>?
 Resilion.RetryStrategyOptions<TResult>.DelayGenerator.init -> void
+static Resilion.FallbackAction<TResult>.From(System.Func<Resilion.FallbackContext<TResult>, TResult>! factory) -> Resilion.FallbackAction<TResult>
+static Resilion.FallbackAction<TResult>.FromAsync(System.Func<Resilion.FallbackContext<TResult>, System.Threading.Tasks.ValueTask<TResult>>! factory) -> Resilion.FallbackAction<TResult>
+Resilion.ResilienceEventHandlerExtensions
+static Resilion.ResilienceEventHandlerExtensions.InvokeSync<TArgs>(this Resilion.ResilienceEventHandler<TArgs>! handler, TArgs args) -> void
+Resilion.Pipeline.MayRunAttemptsConcurrently.get -> bool
+Resilion.Pipeline<TResult>.MayRunAttemptsConcurrently.get -> bool
