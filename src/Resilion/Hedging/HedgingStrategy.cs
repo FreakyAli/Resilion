@@ -74,6 +74,13 @@ internal sealed class HedgingStrategy<TResult> : Strategy<TResult>
                         StrategyActivity.SetOutcome(activity, completed.IsSuccess ? "success" : "failure");
                         return completed;
                     }
+
+                    // A handled failure, already judged: drop it so WaitForBestOutcome does not
+                    // evaluate it again. Resilion.Http disposes a sequential attempt's response
+                    // when the next one starts, so re-running ShouldHandle on it later would read
+                    // a disposed response. The next attempt is launched below, so the list is never
+                    // empty, and the last failure is still the final attempt's.
+                    attempts.RemoveAt(attempts.Count - 1);
                 }
                 else if (hedgingDelay > TimeSpan.Zero)
                 {

@@ -74,7 +74,9 @@ Three limits, so you can tell whether this covers your case:
 - **Sync hedging is sequential-only.** Parallel and latency modes need real concurrency, so
   `Execute` throws for them rather than silently degrading.
   The same rule makes `AddStandardHedgingHandler` refuse `HttpClient.Send` unless hedging is
-  sequential; the standard handler and custom HTTP pipelines support `Send` fully.
+  sequential, and a custom HTTP pipeline containing parallel or latency hedging throw from it; the
+  standard handler, and custom pipelines whose strategies all run synchronously, support `Send`
+  fully.
 
 Sync delays — retry backoff, injected chaos latency — are measured by the pipeline's
 `TimeProvider` exactly as async ones are, so `FakeTimeProvider` drives sync tests too.
@@ -506,8 +508,12 @@ cancellation as a timeout under a race. See [docs/tradeoffs.md](docs/tradeoffs.m
 Resilion is faster wall-clock on the retry and composite shapes; on an empty pipeline Polly is
 faster (59 ns to Resilion's 79 ns). Resilion's remaining happy-path allocation is a fixed per-call
 cost — the wrapper around your delegate, plus what individual strategies need (a timeout's
-cancellation source and timer) — not a cost per strategy: the chain itself is pre-composed and
-allocates nothing per strategy ([docs/architecture.md](docs/architecture.md#per-call-pipeline-overhead-the-pre-composed-chain)).
+cancellation source and timer) — not a cost per strategy: on the pre-composed chain, the chain
+itself allocates nothing per strategy ([docs/architecture.md](docs/architecture.md#per-call-pipeline-overhead-the-pre-composed-chain)).
+Some executions take the older closure path instead, which allocates per strategy: pipelines
+containing a custom strategy or composed with `AddPipeline`, and a caller-owned context once an
+`ExecuteOutcomeAsync` on it has suspended — every later call on that context too, until it goes
+back to the pool.
 If your workload does any real I/O per call — the overwhelmingly common case — this difference is
 unlikely to be your bottleneck; if you're pushing hundreds of thousands of allocation-sensitive
 calls/sec with no I/O, benchmark your own shape before choosing.

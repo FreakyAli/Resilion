@@ -218,10 +218,12 @@ Set `ShouldHandle` explicitly to override that — including to handle exception
 - **`Retry-After` is honoured, like Polly's.** The standard handler waits as long as a retried
   response's `Retry-After` header asks, without jitter, falling back to exponential backoff when
   there is none. Opt out with `DelayGenerator = _ => null`. See [http.md](http.md#retry-after).
-- **Synchronous `HttpClient.Send` works, except on the hedging handler.** The standard handler and
-  custom pipelines run the full pipeline synchronously. `AddStandardHedgingHandler` throws
-  `NotSupportedException` from `Send` unless hedging is sequential, because synchronous hedging
-  cannot overlap attempts. See [http.md](http.md#synchronous-send).
+- **Synchronous `HttpClient.Send` works, except with non-sequential hedging.** The standard
+  handler runs the full pipeline synchronously, and so does a custom pipeline whose strategies all
+  support synchronous execution. `AddStandardHedgingHandler` throws `NotSupportedException` from
+  `Send` unless hedging is sequential, because synchronous hedging cannot overlap attempts; a
+  custom pipeline containing parallel or latency hedging throws `InvalidOperationException` for the
+  same reason. See [http.md](http.md#synchronous-send).
 - **No per-endpoint hedging routing.** Polly's `AddStandardHedgingHandler()` returns a builder that
   can route attempts to different authorities. Every Resilion hedged attempt targets the same URI,
   and the hedging handler always clones the request, so it always buffers the body.

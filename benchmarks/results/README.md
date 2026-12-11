@@ -282,8 +282,9 @@ net8.0, 192 B/op throughout):
 | 16 | 276 ns |
 | 64 | 310 ns |
 
-The first contention coverage in the suite: every other benchmark is single-threaded. Per-call
-cost grows ~4× from 1 to 16 callers and then flattens.
+The suite's lock-contention coverage through the real strategy. `HttpLatencyBenchmarks` also runs
+64 calls in flight and `LockPrimitiveBenchmarks` up to 64 threads, but neither contends on the
+circuit breaker's own lock. Per-call cost grows ~4× from 1 to 16 callers and then flattens.
 
 ## Benchmark CI
 

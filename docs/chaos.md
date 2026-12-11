@@ -201,8 +201,17 @@ services.AddHttpClient("api").AddResilienceHandler("api-chaos", b => b
 
 This answers "does my standard handler really retry a 503?" by making one happen. See
 [http.md](http.md#extending-the-standard-pipeline) for how this path differs from the standard
-handler (request replay is the handler's argument; discarded responses are disposed at the end of
-the call).
+handler (request replay is the handler's argument), and
+[response disposal](http.md#response-disposal) for when discarded responses are disposed: when
+attempts cannot overlap, as here, the previous response is disposed as soon as the next attempt
+begins.
+
+That disposal covers only responses the inner handler actually returned. **An injected response
+never reaches the transport, so the handler does not track it**: when the retry discards an
+injected 503, nothing disposes it. That is harmless for a bare `new HttpResponseMessage(...)`,
+which holds no connection, but an `OutcomeGenerator` that hands out responses with content or other
+resources owns their cleanup — dispose them from `OnRetry`, or keep them free of anything that
+needs disposing.
 
 ## Injection rates from configuration
 

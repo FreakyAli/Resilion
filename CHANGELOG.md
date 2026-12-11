@@ -64,8 +64,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `CloneRequest`
 
 - **`Pipeline.ExecuteOutcome` and `Pipeline<T>.ExecuteOutcome` — the synchronous counterpart of
-  `ExecuteOutcomeAsync`.** Returns the `Outcome<T>` instead of throwing its exception, through the
-  pipeline's real sync path. Same contract as the async form: the caller owns the context
+  `ExecuteOutcomeAsync`.** A failed `Outcome<T>` — returned by the callback or produced by the
+  pipeline — is returned rather than rethrown, through the pipeline's real sync path. It does not
+  capture exceptions: one the callback throws propagates, as on the async form. Same contract as
+  the async form: the caller owns the context
 - **`HttpClient.Send` goes through the pipeline.** It threw `NotSupportedException` in 1.0.0,
   because a sync path needed the outcome-returning execute above. The standard handler and
   `AddResilienceHandler` pipelines now run synchronously end to end — each attempt calls the inner

@@ -100,7 +100,9 @@ jobs:
           collect() {
             # One row per benchmark that produced a measurement: name, mean (ns), standard error
             # (ns), bytes/op. A run that failed outright leaves no report, so emit [] rather than
-            # letting jq wait on stdin.
+            # letting jq wait on stdin. A run that failed before BenchmarkDotNet started leaves no
+            # directory at all, and find's non-zero exit would end this step under bash -e.
+            if [ ! -d "$1" ]; then echo '[]'; return; fi
             files=$(find "$1" -name '*-report*.json' ! -name '*-brief*' 2>/dev/null)
             if [ -z "$files" ]; then echo '[]'; return; fi
             jq -s '[ .[].Benchmarks[] | select(.Statistics.Mean != null) | {

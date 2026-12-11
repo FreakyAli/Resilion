@@ -112,6 +112,37 @@ public class HedgingStrategyTests
         Assert.Equal(3, callCount);
     }
 
+    [Fact]
+    public async Task SequentialMode_JudgesEachOutcomeOnce_AndReturnsTheLastFailure()
+    {
+        // Resilion.Http disposes a sequential attempt's response when the next one starts, so a
+        // handled outcome must not be handed to ShouldHandle again after that.
+        var callCount = 0;
+        var judged = new List<string>();
+
+        var pipeline = Pipeline.Create<string>(b => b.AddHedging(
+            new HedgingStrategyOptions<string>
+            {
+                MaxHedgedAttempts = 3,
+                HedgingDelay = System.Threading.Timeout.InfiniteTimeSpan,
+                ShouldHandle = outcome =>
+                {
+                    lock (judged)
+                    {
+                        judged.Add(outcome.GetResultOrDefault()!);
+                    }
+
+                    return true;
+                },
+            }));
+
+        var result = await pipeline.ExecuteAsync(ct =>
+            new ValueTask<string>($"fail-{Interlocked.Increment(ref callCount)}"));
+
+        Assert.Equal("fail-3", result);
+        Assert.Equal(["fail-1", "fail-2", "fail-3"], judged);
+    }
+
     // ──────────────────────────────────────────────────────────────────
     // All attempts fail
     // ──────────────────────────────────────────────────────────────────
