@@ -20,7 +20,7 @@ namespace Resilion.Http;
 /// be added with <see cref="HttpRequestReplay.CloneRequest"/>, or building the pipeline throws.
 /// </para>
 /// <para>
-/// All attempts target the same URI. Per-endpoint hedging is not supported.
+/// All attempts target the same URI unless <see cref="RouteAttempt"/> sends them elsewhere.
 /// </para>
 /// <para>
 /// The null-<c>ShouldHandle</c> substitution described on
@@ -63,6 +63,32 @@ public sealed class HttpStandardHedgingOptions
     /// <inheritdoc cref="HttpStandardResilienceOptions.AttemptTimeout"/>
     public TimeoutStrategyOptions AttemptTimeout { get; set; } =
         new() { Timeout = TimeSpan.FromSeconds(10) };
+
+    /// <summary>
+    /// Gets or sets a function that chooses the URI for each attempt, or <see langword="null"/> to
+    /// send every attempt to the original URI.
+    /// </summary>
+    /// <remarks>
+    /// Called as each attempt begins, primary included, with the attempt's number and the caller's
+    /// request. Return <see langword="null"/> to keep the original URI, an absolute URI to send
+    /// the attempt there, or a relative one to resolve it against the original:
+    /// <code>
+    /// o.RouteAttempt = args => args.AttemptNumber == 0
+    ///     ? null
+    ///     : new Uri(fallbackHost, args.Request.RequestUri!.PathAndQuery);
+    /// </code>
+    /// <para>
+    /// The number counts every attempt the handler sends for one call, so a retry composed around
+    /// the hedging strategies continues the count rather than restarting it. Only the cloned
+    /// request is changed; headers are copied as they are, including an explicit <c>Host</c>
+    /// header.
+    /// </para>
+    /// <para>
+    /// The circuit breaker is shared by all endpoints: failures on one count against all of them.
+    /// A throwing function fails that attempt like any other exception.
+    /// </para>
+    /// </remarks>
+    public Func<HttpRoutingArgs, Uri?>? RouteAttempt { get; set; }
 
     /// <summary>Validates the options, throwing if they cannot produce a sensible pipeline.</summary>
     internal void Validate()

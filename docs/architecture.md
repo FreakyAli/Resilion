@@ -112,7 +112,7 @@ See [benchmarks/results](../benchmarks/results/README.md) for measured numbers a
 |----------|------------|-------|
 | Retry (no retry) | 0 | Predicate check only |
 | Circuit Breaker (Closed) | 0 | Volatile state read + single lock acquisition to record/read the ratio |
-| Timeout (in time) | 1 CTS + 1 ITimer | CTS poolable via TryReset |
+| Timeout (in time) | 0 | CTS and timer pooled as a pair, reset with `TryReset` |
 | Fallback (not triggered) | 0 | Predicate check only |
 | Rate Limiter (permitted) | 1 lease | Often a struct |
 | Hedging (primary wins) | 1 CTS + 1 Task | Delay timer |

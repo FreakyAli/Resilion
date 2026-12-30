@@ -9,6 +9,7 @@ Key facts for generating correct code:
 - Execute with `ExecuteAsync`, `Execute` (runs every strategy on a real synchronous path; the README lists the exceptions) or `ExecuteOutcomeAsync`/`ExecuteOutcome` (returns an `Outcome<T>` instead of throwing; the caller owns the `ResilienceContext`, rented from `ResilienceContextPool`).
 - Options are records with `init` properties, so modify them with `with { ... }`. Retry delays use the `RetryDelay` union: `Constant`, `Linear`, `Exponential`, `Custom` or `None`. Event handlers such as `OnRetry` are `ResilienceEventHandler<TArgs>` delegates that return `ValueTask`.
 - Time-dependent strategies take `builder.TimeProvider`, so tests use `FakeTimeProvider`.
+- Use `context.CancellationToken` only for the duration of the callback. Timeouts reuse their token source, so a token kept for background work can later be cancelled by another call.
 - Packages: `Resilion` (core), `Resilion.Extensions` (DI, registry, reload, `IConfiguration` DTOs, `ILogger` telemetry bridge), `Resilion.Http` (`AddStandardResilienceHandler`, `AddStandardHedgingHandler` and `AddResilienceHandler` on `IHttpClientBuilder`), `Resilion.RateLimiting` and `Resilion.Chaos`.
 - Metrics go on the `"Resilion"` meter and spans on the `"Resilion"` `ActivitySource`. Per-pipeline enrichers, listeners and severity are set with `builder.TelemetryOptions`.
 
@@ -33,7 +34,7 @@ Key facts for generating correct code:
 
 ## Integration
 
-- [HttpClient](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/http.md): standard handlers, binding them from `IConfiguration`, `Retry-After`, request replay, synchronous `Send`, known limitations
+- [HttpClient](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/http.md): standard handlers, binding them from `IConfiguration`, routing hedged attempts to other endpoints, `Retry-After`, request replay, synchronous `Send`, known limitations
 - [Configuration binding](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/configuration.md): bindable DTOs with `ToOptions()`, and sections for the standard HTTP handlers
 - [Dynamic reload](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/dynamic-reload.md): `AddResiliencePipeline<TOptions>` with `IOptionsMonitor`, registry consistency
 - [Telemetry](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/telemetry.md): instruments, tags, spans, enrichment, listeners, severity, `AddLogging`

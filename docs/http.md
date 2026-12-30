@@ -178,9 +178,38 @@ services.AddHttpClient("api").AddStandardHedgingHandler(o =>
 waits that long unless an earlier attempt finishes first, and `Timeout.InfiniteTimeSpan` runs them
 strictly in sequence.
 
-Two limits: every attempt targets the same URI — per-endpoint routing is not supported — and this
-handler **always clones the request**, so it always buffers the body in memory. Don't use it for
-large or streaming uploads.
+This handler **always clones the request**, so it always buffers the body in memory. Don't use it
+for large or streaming uploads.
+
+### Routing attempts to other endpoints
+
+By default every attempt targets the original URI. `RouteAttempt` chooses a URI per attempt, so a
+hedge can go to another replica or region:
+
+```csharp
+var replicas = new[] { new Uri("https://eu.api.test/"), new Uri("https://us.api.test/") };
+
+services.AddHttpClient("api").AddStandardHedgingHandler(o =>
+{
+    o.Hedging = o.Hedging with { MaxHedgedAttempts = 3 };
+    o.RouteAttempt = args => args.AttemptNumber == 0
+        ? null
+        : new Uri(replicas[args.AttemptNumber - 1], args.Request.RequestUri!.PathAndQuery);
+});
+```
+
+- **`AttemptNumber`** is 0 for the primary request, then 1, 2, … in the order attempts begin.
+  It counts every attempt the handler sends for one call, so a retry composed around hedging
+  continues the count.
+- **Return `null`** to keep the original URI, an absolute URI to go elsewhere, or a relative one to
+  resolve against the original.
+- **Only the attempt's clone changes.** The caller's request keeps its URI, and the response's
+  `RequestMessage` is the caller's request as usual. Headers are copied as they are, including an
+  explicit `Host` header.
+- **A throwing function fails that attempt** like any other exception.
+- **The circuit breaker is shared** by all endpoints: failures on one count against all of them.
+- It also works when `AddStandardHedgingStrategies` is composed into `AddResilienceHandler`, and
+  under synchronous `Send` in sequential mode.
 
 ## Custom pipelines
 
@@ -348,6 +377,7 @@ Every inner handler must itself support `Send`; the default `HttpMessageHandler.
 
 ## Known limitations
 
-- **No per-endpoint hedging.** All hedged attempts target the same URI.
+- **No per-endpoint circuit breakers.** `RouteAttempt` spreads attempts over endpoints, but one
+  circuit breaker covers them all.
 - **No per-request configuration.** The pipeline is built once per client and cached, and a
   configuration section is not reloaded when it changes.

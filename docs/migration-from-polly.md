@@ -224,9 +224,11 @@ Set `ShouldHandle` explicitly to override that — including to handle exception
   `Send` unless hedging is sequential, because synchronous hedging cannot overlap attempts; a
   custom pipeline containing parallel or latency hedging throws `InvalidOperationException` for the
   same reason. See [http.md](http.md#synchronous-send).
-- **No per-endpoint hedging routing.** Polly's `AddStandardHedgingHandler()` returns a builder that
-  can route attempts to different authorities. Every Resilion hedged attempt targets the same URI,
-  and the hedging handler always clones the request, so it always buffers the body.
+- **Per-endpoint hedging is a function, not endpoint groups.** Polly's `AddStandardHedgingHandler()`
+  returns a builder with ordered or weighted endpoint groups. Resilion has
+  `HttpStandardHedgingOptions.RouteAttempt`, a function from the attempt number to a URI, and one
+  circuit breaker for all endpoints rather than one each. The hedging handler always clones the
+  request, so it always buffers the body. See [http.md](http.md#routing-attempts-to-other-endpoints).
 - **`IConfiguration` binding takes a section, not the options type.** Polly binds
   `HttpStandardResilienceOptions` directly. Resilion's options hold delegates, so the handlers take
   an `IConfigurationSection` shaped like `HttpStandardResilienceConfiguration` instead. The
@@ -245,6 +247,6 @@ on one of these today, Polly remains the better fit until Resilion catches up:
 |---------|--------|
 | Dedicated testing package (`Resilion.Testing`) | Deferred — `CircuitBreakerStateProvider` and a public `Pipeline.Name` shipped instead |
 | Synchronous `HttpClient.Send` on the *hedging* handler (parallel/latency modes) | Not planned — sync hedging cannot overlap attempts |
-| Per-endpoint hedging routing | Unscheduled (#74) |
+| Ordered or weighted endpoint groups, and a circuit breaker per endpoint | Not planned — `RouteAttempt` routes each attempt ([http.md](http.md#routing-attempts-to-other-endpoints)) |
 
 See [future-plans.md](future-plans.md) for the full roadmap and [comparison-with-polly.md](comparison-with-polly.md) for an honest side-by-side on where each library is stronger today.

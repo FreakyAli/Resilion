@@ -14,7 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (raw `ResilienceTelemetryEvent`s) and a `SeverityProvider`. Each event has a default
   `ResilienceEventSeverity`, and returning `None` suppresses it: no metric is recorded and no
   listener runs. The options are snapshotted at build and apply on the sync and async paths,
-  including hedged attempts. A pipeline built without them emits exactly as before, with the
+  including hedged attempts. A pipeline composed with `AddPipeline` keeps its own options, and one
+  run on a caller's context inside another pipeline restores the outer pipeline's name and options
+  when it returns. A pipeline built without them emits exactly as before, with the
   same bytes/op on `RetryLoopBenchmarks`
 - **`ResilionTelemetryOptions.AddLogging(ILogger)` in `Resilion.Extensions`** logs each event at
   the level matching its severity. `Resilion.Extensions` references
@@ -29,6 +31,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   still apply. `TimeProvider` and `RateLimiter` stay code-only. The section is read when the
   pipeline is built; there is no reload. `Resilion.Http` now references
   `Microsoft.Extensions.Configuration.Binder`
+- **Per-endpoint hedging: `HttpStandardHedgingOptions.RouteAttempt`.** A function given each
+  attempt's number and the caller's request returns the URI that attempt is sent to: `null`
+  keeps the original, a relative URI resolves against it. Only the attempt's clone is changed,
+  never the caller's request. It works on the standard hedging handler, synchronous `Send` in
+  sequential mode included, and when `AddStandardHedgingStrategies` is composed into
+  `AddResilienceHandler`. A throwing function fails that attempt. The circuit breaker is still
+  shared by all endpoints
+- **Code coverage in CI.** A `coverage` job in `test.yml` collects Cobertura reports with
+  `Microsoft.Testing.Extensions.CodeCoverage` 17.14.2, merges them, fails on an empty report and
+  writes per-package rates to the job summary. 90.7% line and 87.7% branch coverage locally
+
+### Changed
+
+- **With `TimeProvider.System`, the timeout strategy reuses its `CancellationTokenSource` and
+  timer.** Any other provider still gets a fresh pair per execution, since reuse relies on the
+  provider's timestamps advancing with its timers. A timeout-only
+  pipeline's happy path allocates 120 B instead of 320 B and is faster: 193 to 162 ns async,
+  132 to 96 ns sync, 264 to 255 ns from every core at once. A timeout that fires is unchanged.
+  A late timer callback from an earlier use cannot cancel a later one: it checks the time elapsed
+  since the current arming and re-arms instead. The caller's token is now observed through a
+  registration rather than a linked token source. A pooled token is reset when its execution ends,
+  so code that keeps `context.CancellationToken` after the pipeline returns may later see it
+  cancelled by another execution's timeout. Pooled timers do not capture the execution context of
+  the call that created them
 
 ## [1.0.1] - 2026-12-12
 

@@ -285,4 +285,167 @@ public class TelemetryEnrichmentTests
             b.AddRetry(OneRetry());
         }));
     }
+
+    // ─── Nesting and composition ───────────────────────────────────────────────────────────
+
+    private static (ResilionTelemetryOptions Options, ConcurrentQueue<ResilienceTelemetryEvent> Events) Listening()
+    {
+        var events = new ConcurrentQueue<ResilienceTelemetryEvent>();
+        var options = new ResilionTelemetryOptions();
+        options.TelemetryListeners.Add(events.Enqueue);
+        return (options, events);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NestedPipelineOnTheSameContext_DoesNotTakeOverTheOuterPipelinesTelemetry(bool innerSuspends)
+    {
+        var (outerOptions, outerEvents) = Listening();
+        var outerName = UniqueName();
+        var outer = Pipeline.Create(b =>
+        {
+            b.Name = outerName;
+            b.TelemetryOptions = outerOptions;
+            b.AddRetry(OneRetry());
+        });
+        var inner = Pipeline.Create(b => b.Name = UniqueName());
+
+        var calls = 0;
+        var context = ResilienceContextPool.Shared.Rent();
+        try
+        {
+            var outcome = await outer.ExecuteOutcomeAsync<int, object?>(
+                async (_, ctx) =>
+                {
+                    await inner.ExecuteOutcomeAsync<int, object?>(
+                        async (_, _) =>
+                        {
+                            if (innerSuspends)
+                            {
+                                await Task.Yield();
+                            }
+
+                            return Outcome<int>.FromResult(0);
+                        },
+                        null,
+                        ctx);
+
+                    return ++calls == 1
+                        ? Outcome<int>.FromException(new InvalidOperationException("fail"))
+                        : Outcome<int>.FromResult(calls);
+                },
+                null,
+                context);
+
+            Assert.True(outcome.IsSuccess);
+        }
+        finally
+        {
+            ResilienceContextPool.Shared.Return(context);
+        }
+
+        var retry = Assert.Single(outerEvents);
+        Assert.Equal(outerName, retry.PipelineName);
+    }
+
+    [Fact]
+    public void NestedSyncPipelineOnTheSameContext_DoesNotTakeOverTheOuterPipelinesTelemetry()
+    {
+        var (outerOptions, outerEvents) = Listening();
+        var outerName = UniqueName();
+        var outer = Pipeline.Create(b =>
+        {
+            b.Name = outerName;
+            b.TelemetryOptions = outerOptions;
+            b.AddRetry(OneRetry());
+        });
+        var inner = Pipeline.Create(b => b.Name = UniqueName());
+
+        var calls = 0;
+        var context = ResilienceContextPool.Shared.Rent();
+        try
+        {
+            outer.ExecuteOutcome<int, object?>(
+                (_, ctx) =>
+                {
+                    inner.ExecuteOutcome<int, object?>((_, _) => Outcome<int>.FromResult(0), null, ctx);
+                    return ++calls == 1
+                        ? Outcome<int>.FromException(new InvalidOperationException("fail"))
+                        : Outcome<int>.FromResult(calls);
+                },
+                null,
+                context);
+        }
+        finally
+        {
+            ResilienceContextPool.Shared.Return(context);
+        }
+
+        var retry = Assert.Single(outerEvents);
+        Assert.Equal(outerName, retry.PipelineName);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ComposedPipeline_KeepsItsOwnTelemetryOptions(bool async)
+    {
+        var (innerOptions, innerEvents) = Listening();
+        var composed = Pipeline.Create(b =>
+        {
+            b.TelemetryOptions = innerOptions;
+            b.AddRetry(OneRetry());
+        });
+        var outer = Pipeline.Create(b => b.AddPipeline(composed));
+
+        var calls = 0;
+        if (async)
+        {
+            await outer.ExecuteAsync(_ => ++calls == 1
+                ? throw new InvalidOperationException("fail")
+                : new ValueTask<int>(calls));
+        }
+        else
+        {
+            outer.Execute(_ => ++calls == 1 ? throw new InvalidOperationException("fail") : calls);
+        }
+
+        Assert.Single(innerEvents);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StrategiesAfterAComposedPipeline_ReportWithTheOuterOptions(bool async)
+    {
+        var (innerOptions, innerEvents) = Listening();
+        var (outerOptions, outerEvents) = Listening();
+        var composed = Pipeline.Create(b =>
+        {
+            b.TelemetryOptions = innerOptions;
+            b.AddTimeout(TimeSpan.FromMinutes(1));
+        });
+        var outer = Pipeline.Create(b =>
+        {
+            b.TelemetryOptions = outerOptions;
+            b.AddPipeline(composed);
+            b.AddRetry(OneRetry());
+        });
+
+        var calls = 0;
+        if (async)
+        {
+            await outer.ExecuteAsync(_ => ++calls == 1
+                ? throw new InvalidOperationException("fail")
+                : new ValueTask<int>(calls));
+        }
+        else
+        {
+            outer.Execute(_ => ++calls == 1 ? throw new InvalidOperationException("fail") : calls);
+        }
+
+        Assert.Single(outerEvents);
+        Assert.Empty(innerEvents);
+    }
 }

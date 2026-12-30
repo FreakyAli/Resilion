@@ -35,6 +35,21 @@ public class TimeoutAllocationBenchmarks
     public ValueTask<string> Timeout_HappyPath()
         => _timeout.ExecuteAsync(static (_, _) => new ValueTask<string>("ok"), (object?)null);
 
+    /// <summary>The happy path on the synchronous <c>Execute</c> path.</summary>
+    [Benchmark]
+    public string Timeout_HappyPath_Sync()
+        => _timeout.Execute(static (_, _) => "ok", (object?)null);
+
+    private const int ParallelOperations = 4096;
+
+    /// <summary>
+    /// The happy path from every core at once: the case where a shared pool of timeouts could
+    /// cost more than it saves.
+    /// </summary>
+    [Benchmark(OperationsPerInvoke = ParallelOperations)]
+    public void Timeout_HappyPath_Parallel()
+        => Parallel.For(0, ParallelOperations, _ => _timeout.Execute(static (_, _) => "ok", (object?)null));
+
     /// <summary>The timeout fires, so the CTS is cancelled and TryReset could not recycle it.</summary>
     [Benchmark]
     public async ValueTask<bool> Timeout_Fires()

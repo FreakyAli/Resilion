@@ -23,6 +23,12 @@ Resilion.Http.Configuration.HttpStandardResilienceConfiguration.Retry.get -> Res
 Resilion.Http.Configuration.HttpStandardResilienceConfiguration.Retry.set -> void
 Resilion.Http.Configuration.HttpStandardResilienceConfiguration.TotalRequestTimeout.get -> Resilion.Extensions.Configuration.TimeoutStrategyConfiguration?
 Resilion.Http.Configuration.HttpStandardResilienceConfiguration.TotalRequestTimeout.set -> void
+Resilion.Http.HttpRoutingArgs
+Resilion.Http.HttpRoutingArgs.AttemptNumber.get -> int
+Resilion.Http.HttpRoutingArgs.HttpRoutingArgs() -> void
+Resilion.Http.HttpRoutingArgs.Request.get -> System.Net.Http.HttpRequestMessage!
+Resilion.Http.HttpStandardHedgingOptions.RouteAttempt.get -> System.Func<Resilion.Http.HttpRoutingArgs, System.Uri?>?
+Resilion.Http.HttpStandardHedgingOptions.RouteAttempt.set -> void
 static Microsoft.Extensions.DependencyInjection.ResilionHttpClientBuilderExtensions.AddStandardHedgingHandler(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, Microsoft.Extensions.Configuration.IConfigurationSection! section) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!
 static Microsoft.Extensions.DependencyInjection.ResilionHttpClientBuilderExtensions.AddStandardHedgingHandler(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, Microsoft.Extensions.Configuration.IConfigurationSection! section, System.Action<Resilion.Http.HttpStandardHedgingOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!
 static Microsoft.Extensions.DependencyInjection.ResilionHttpClientBuilderExtensions.AddStandardResilienceHandler(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, Microsoft.Extensions.Configuration.IConfigurationSection! section) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!

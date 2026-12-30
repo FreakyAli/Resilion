@@ -33,11 +33,7 @@ serve as a starting point for implementation.
 Generated from the entries below. A row here without a `### <n>.` entry below — or an
 entry without a row here — is a bug in this file; see CONTRIBUTING.md § Future-plans hygiene.
 
-| # | Item | Priority | Type | Target | Effort | Status |
-|---|------|----------|------|--------|--------|--------|
-| 5 | CancellationTokenSource pooling for Timeout | P2 | Improvement | unscheduled | Medium | Open |
-| 74 | Per-endpoint hedging routing (Resilion.Http) | P2 | Feature | unscheduled | Medium | Open |
-| 47 | CI code coverage collection | P3 | Infrastructure | unscheduled | Medium | **Blocked** |
+_Empty._ Every filed item has shipped or been retired; see `## Retired items`.
 
 ---
 
@@ -49,160 +45,15 @@ already claims untrue, or produces a silently wrong answer.
 
 ## P1 — Next (post-1.0)
 
+_Empty._
+
 ## P2 — Backlog
 
-### 5. CancellationTokenSource Pooling for Timeout
-
-**Status:** Open
-**Type:** Improvement
-**Target:** unscheduled
-**Verified:** 2026-11-30 — `grep -n 'CreateLinkedTokenSource\|CreateTimer' src/Resilion/Timeout/TimeoutStrategy.cs`
-→ CTS at `:35` (async) and `:136` (sync), timer at `:55` and `:156`; one of each per execution, on
-both paths.
-
-**Measured 2026-11-30 — the first half of the gate passes; the second needs a prototype.**
-`TimeoutAllocationBenchmarks` (`--job medium`): a timeout-only pipeline allocates 392 B/op on the
-happy path against 96 B empty; the CTS + `ITimer` pair alone is 168 B — **43%** of the pipeline's
-bytes, over the 25% bar. Whether pooling can remove >= 20% (78 B) with no wall-clock cost is the
-second half, and it needs a working prototype — see the hazard below before writing one.
-
-**The hazard a prototype must solve.** A pooled `ITimer` is re-armed with `Change`, but `ITimer`
-gives no way to wait for a callback already in flight. A late callback from one execution can
-therefore fire after the pair is back in the pool and re-armed for the next — cancelling the next
-caller's token, a spurious `TimeoutRejectedException`. The callback's state is fixed at timer
-creation, so it cannot carry a generation, and an armed/fired flag alone has an ABA problem.
-`CancelAfter` would sidestep it but breaks `FakeTimeProvider`, which is a hard no.
-
-**Why**
-
-The Timeout strategy allocates one `CancellationTokenSource` per execution.
-`CancellationTokenSource.TryReset()` (since .NET 6) enables pooling — reset and reuse instead of
-allocating.
-
-**What is still unmeasured**
-
-`TimeoutAllocationBenchmarks` covers the happy path, the firing path and the CTS + `ITimer` pair
-alone (numbers above). What it cannot measure is the saving itself: bytes/op and wall-clock with a
-pooled pair, on both paths — the firing path being where `TryReset()` returns `false` and pooling
-yields nothing. That needs the prototype.
-
-**Decision rule:** implement pooling only if the CTS + `ITimer` pair is **> 25%** of total bytes/op for
-a timeout-only pipeline **and** pooling removes **>= 20%** of bytes/op with no wall-clock regression.
-
-**The ceiling is lower than this issue implies.** `_timeProvider.CreateTimer(…)` also allocates an
-`ITimer` per execution, so pooling only the CTS caps the upside at roughly half. The larger lever —
-`CancellationTokenSource.CancelAfter`, which rides the shared timer queue instead of allocating —
-**breaks `FakeTimeProvider` testability**, and `builder.TimeProvider` is the repo's single
-time-injection seam. That is a hard no. So if this is done at all it must pool the **pair** behind one
-policy, which is materially more complex than a "Medium" estimate and carries the `TryReset()`
-timer-state edge cases noted below.
-
-Note that #46 *adds* one small allocation to this path, so re-baseline before measuring.
-
-**Complexity:** Medium-to-high. `TryReset()` has edge cases around timer state and concurrent
-cancellation.
-
-**Effort:** Medium.
-
----
-
-### 74. Per-Endpoint Hedging Routing
-
-**Status:** Open
-**Type:** Feature
-**Target:** unscheduled
-**Verified:** 2026-12-30 — `grep -n 'HttpRequestMessageCloner.Clone' src/Resilion.Http/Internal/ResilienceHandler.cs`
-→ `:293`. Each attempt's clone is built with `new HttpRequestMessage(source.Method, source.RequestUri)`
-(`HttpRequestMessageCloner.cs:34`), so every hedged attempt goes to the same URI. `HttpStandardHedgingOptions`
-has no routing member. [http.md](http.md) § Known limitations says so.
-
-**Why**
-
-Polly's `AddStandardHedgingHandler` takes a routing strategy (ordered or weighted endpoint groups),
-so a hedge can go to a second region or replica. That is the main reason to hedge HTTP at all. Resilion
-hedges against the same endpoint only, which helps with a slow request but not with a slow host. Listed in
-[comparison-with-polly.md](comparison-with-polly.md) § Where Polly is better.
-
-**Design**
-
-- `BeginAttempt` already has the attempt index: `state.Tracker.BeginAttempt()` returns it, and the
-  return value is currently discarded. Hedging already requires `CloneRequest`, so every attempt's
-  message is a fresh clone that can be retargeted safely.
-- Add `Func<HttpRoutingArgs, Uri?>? RouteAttempt` to `HttpStandardHedgingOptions`, with the attempt
-  index and original request in the args. A null return keeps the original URI. A relative URI
-  resolves against the original request's base address.
-- Set `clone.RequestUri` in `BeginAttempt` when a router is configured. Never set it on
-  `ReuseRequest`, which sends the caller's own instance.
-- Ordered and weighted endpoint groups like Polly's can follow as helper factories on top of the
-  delegate. Ship the delegate first.
-
-**Effort:** Medium. One option, one change in `BeginAttempt`, tests for routing plus sync `Send` in
-sequential mode, and the docs.
-
----
+_Empty._
 
 ## P3 — Low priority / blocked
 
-### 47. CI Code Coverage Collection
-
-**Status:** Blocked
-**Type:** Infrastructure
-**Target:** unscheduled
-**Verified:** 2026-11-30 — `grep -rn 'coverlet\|CodeCoverage' --include='*.props' --include='*.csproj' --include='*.yml' .`
-→ no hits. No coverage tooling is referenced anywhere; `coverlet.collector` was removed in
-`0595583` (CHANGELOG `[1.0.0]`).
-
-**Why**
-
-The test projects target `Microsoft.Testing.Platform` (MTP) via `xunit.v3`, not classic VSTest.
-`coverlet.collector`, which the test projects used to reference, is a VSTest data
-collector, so `dotnet test --collect:"XPlat Code Coverage"` is silently ignored under MTP: verified
-locally, it produces zero output and no error. The MTP-native replacement,
-`Microsoft.Testing.Extensions.CodeCoverage`, does work in isolation
-(`dotnet test <project> -- --coverage --coverage-output-format cobertura` produces a real
-`.cobertura.xml`) — but adding it as a shared package reference in `tests/Directory.Build.props` broke
-`dotnet build`/`dotnet restore` entirely on this machine's installed SDK (10.0.100, resolved via
-`global.json`'s `rollForward: latestMajor`) with
-`NETSDK1013: The TargetFramework value '' was not recognized` — **reproduced twice**, and confirmed the
-package is the cause by reverting it and rebuilding successfully. This looks like a version
-incompatibility between `Microsoft.Testing.Extensions.CodeCoverage` 17.14.2 and the newest installed
-SDK, not a problem with the approach.
-
-**Fix — try the tool-based route first; it has no project-file blast radius at all:**
-
-```bash
-dotnet tool install -g dotnet-coverage
-dotnet-coverage collect --output-format cobertura --output coverage.cobertura.xml "dotnet test -c Release"
-```
-
-`dotnet-coverage` attaches to the test host process and is agnostic to VSTest vs MTP. If this produces
-a non-empty report, this item is solved without touching a single project file.
-
-**If the package route is still needed, test it in isolation:**
-
-1. Throwaway branch, never merged as-is.
-2. **Do not edit `tests/Directory.Build.props`.** Add the reference to exactly one project file, so a
-   bad version cannot break the other project's restore. **This is the specific mistake that produced
-   the previous failure.**
-3. `dotnet package search Microsoft.Testing.Extensions.CodeCoverage --take 20`. **Pin an exact
-   version**; never a floating range.
-4. **Remove the SDK variable from the experiment.** Test each supported SDK explicitly, without
-   editing the shared `global.json` — run with `DOTNET_ROLL_FORWARD=disable` against an explicitly
-   installed 8.0.404, then 9.0.x, then the newest installed, confirming `dotnet --version` each time.
-5. **Success criteria, all four, on all three SDKs:** restore succeeds; `dotnet build -c Release`
-   succeeds; the coverage run emits a `.cobertura.xml` with **`line-rate > 0`** — not merely a
-   non-empty file, since the coverlet no-op produced no error either; and a whole-solution build still
-   succeeds.
-6. Only then move the reference into `tests/Directory.Build.props` and add a `coverage` job to
-   `test.yml` uploading the report as an artifact. **No badge until a published report exists** — a
-   badge without a live report behind it is an unverified claim.
-7. **If it fails again**, append the exact version, SDK and error here rather than leaving a generic
-   "blocked", so the next attempt doesn't repeat a known-bad combination.
-
-**Note:** the `NETSDK1013` failure above was recorded against SDK 10.0.100 and package 17.14.2. Both
-have probably moved since, so re-check before assuming it still reproduces.
-
-**Effort:** Medium, mostly experimentation.
+_Empty._
 
 ---
 
@@ -254,6 +105,9 @@ Numbers that have left the active list. **Never reuse a number.**
 | 72 | FallbackAction rejects a bare lambda (CS1660) | Fixed with the entry's option (1): `FallbackAction<T>.From` and `FromAsync`, separate names so `async` lambdas are never ambiguous. Additive; option (2), making it a delegate, stays a 2.0 question. See CHANGELOG `[1.0.1]`. |
 | 45 | Telemetry enrichment (MeteringEnricher, listeners) | Implemented — `PipelineBuilderBase.TelemetryOptions` with enrichers, listeners and a severity provider, plumbed through the context as the entry designed. No-options path unchanged: identical bytes/op on `RetryLoopBenchmarks`. Event names are copied into `ResilienceTelemetryEvent`, so a stored event stays valid after its pooled context is reused. `ILogger` bridge in `Resilion.Extensions`. See CHANGELOG `[Unreleased]` and [telemetry.md](telemetry.md#enrichment-listeners-and-severity). |
 | 75 | `IConfiguration` binding for the standard HTTP handlers' options | Implemented — `HttpStandardResilienceConfiguration` and `HttpStandardHedgingConfiguration` in `Resilion.Http.Configuration`, with `IConfigurationSection` overloads on both handlers. Deviated from the entry twice: the classes default to the HTTP values, not the strategy classes' generic ones, which would have silently reset the backoff and breaker on a partial section; and a second overload takes a `configure` delegate after the section, for predicates and a rate limiter. `Retry-After` and the transient predicate survive, both tested. See CHANGELOG `[Unreleased]` and [http.md](http.md#from-configuration). |
+| 47 | CI code coverage collection | Done with the package route, not the tool: `dotnet-coverage` 18.12.0 ships x64 profilers only, so on Apple Silicon it wrote an empty report claiming `line-rate="1"` ("Profiler was not initialized"), native or under Rosetta. `Microsoft.Testing.Extensions.CodeCoverage` 17.14.2 in `tests/Directory.Build.props` restores, builds and reports on SDKs 8.0.404, 9.0.101, 10.0.100 and 11.0.101, each with a forced restore; 17.14.x is the line for MTP 1.x, 18.x needs MTP 2.5. The `NETSDK1013` failure recorded here was reproduced and explained on 2026-12-30: an XML comment containing `--` makes MSBuild drop `tests/Directory.Build.props` without a parse error, so `TargetFramework` is empty (now `NETSDK1241` on SDK 11). The props comment warns against it. `test.yml` gained a `coverage` job that merges the four reports and fails on an empty or zero report. 90.7% line, 87.7% branch locally. No badge until a published report exists. See CHANGELOG `[Unreleased]`. |
+| 74 | Per-endpoint hedging routing (Resilion.Http) | Implemented as the entry designed — `HttpStandardHedgingOptions.RouteAttempt` and `HttpRoutingArgs`, applied to each attempt's clone — with one change: the router reaches the handler through an internal strategy in the pipeline rather than the handler's construction, so it also works when `AddStandardHedgingStrategies` is composed into `AddResilienceHandler`. The strategy declares itself non-overlapping, so sequential hedging keeps eager disposal. Ordered and weighted endpoint groups were not built. See CHANGELOG `[Unreleased]` and [http.md](http.md#routing-attempts-to-other-endpoints). |
+| 5 | CancellationTokenSource pooling for Timeout | Implemented — the source and timer are pooled as a pair, the entry's "must pool the pair" condition. The hazard is solved by comparing, under a lock, the time since the *current* arming with its timeout: a late callback is early for the next arming and re-arms instead of cancelling. Gate passed against the unmodified code, back to back, `--job medium`: 320 B to 120 B, async 193 to 162 ns, sync 132 to 96 ns, all cores 264 to 255 ns; the firing path within noise. Two variants failed it first: disarming on completion (sync +53%) and one shared fast slot (+5% on all cores). Residual behaviour change recorded in [tradeoffs.md](tradeoffs.md#a-pooled-timeout-token-outlives-its-execution). See CHANGELOG `[Unreleased]` and [benchmarks/results](../benchmarks/results/README.md#timeout-allocation-future-plans-5). |
 
 ---
 

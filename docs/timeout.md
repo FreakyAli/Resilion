@@ -31,15 +31,21 @@ catch (TimeoutRejectedException ex)
 ### Special values
 
 - `TimeSpan.Zero` — immediately times out (useful for testing)
-- `Timeout.InfiniteTimeSpan` — disables timeout (passthrough, no CTS allocated)
+- `Timeout.InfiniteTimeSpan` — disables timeout (passthrough, no CTS or timer used)
 
 ## How it works
 
-1. Creates a linked `CancellationTokenSource` combining the user's token with a timer
-2. Passes the linked token to the inner delegate via `ResilienceContext.CancellationToken`
-3. If timer fires before delegate completes, linked token cancels
-4. Catches `OperationCanceledException` from the delegate and wraps it in `TimeoutRejectedException`
-5. If user's original token was cancelled (not the timer), `OperationCanceledException` propagates unchanged
+1. Rents a pooled `CancellationTokenSource` and timer, arms the timer, and registers on the
+   user's token when it can be cancelled. Only `TimeProvider.System` pairs are pooled; any other
+   provider gets a fresh pair per execution
+2. Passes the pooled token to the inner delegate via `ResilienceContext.CancellationToken`
+3. If the timer fires, or the user's token cancels, before the delegate completes, the pooled token
+   cancels; whichever happened first is recorded as the cause
+4. When the delegate completes in time, the source is reset and returned to the pool. A source
+   that was cancelled is never reused. Do not keep the token after the call returns; see
+   [tradeoffs.md](tradeoffs.md#a-pooled-timeout-token-outlives-its-execution)
+5. Catches `OperationCanceledException` from the delegate and wraps it in `TimeoutRejectedException`
+6. If user's original token was cancelled (not the timer), `OperationCanceledException` propagates unchanged
 
 **Cooperative only.** The delegate MUST observe the `CancellationToken`. If it ignores the token, timeout has no effect — Resilion cannot forcibly abort operations. This is a deliberate design choice. Pessimistic timeout (background thread abandonment) leaks resources and creates unpredictable state.
 

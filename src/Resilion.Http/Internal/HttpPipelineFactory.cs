@@ -194,6 +194,11 @@ internal static class HttpPipelineFactory
 
         return WithTimeProvider(builder, options.TimeProvider, options, static (b, o) =>
         {
+            if (o.RouteAttempt is not null)
+            {
+                b.AddStrategy(new HttpAttemptRoutingStrategy(o.RouteAttempt));
+            }
+
             if (o.RateLimiter is not null)
             {
                 b.AddRateLimiter(o.RateLimiter);

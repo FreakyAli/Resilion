@@ -140,8 +140,9 @@ grep", "targets net8.0 only" — must be backed by a command in
 command recorded in the entry's `**Verified:**` field. **Paste the command and its output into the
 PR description.**
 
-`future-plans.md` item #47 is the standard to match: it names the SDK version, the exact error code,
-and says how many times the failure was reproduced.
+Retired item #47 in `future-plans.md` is the standard to match: its write-up named the SDK version,
+the exact error code and how many times the failure was reproduced, which is what let the cause be
+found later. Its row in `## Retired items` records the versions it was finally verified on.
 
 ### Moving an item between docs
 

@@ -64,6 +64,8 @@ public sealed class Pipeline : IDisposable, IAsyncDisposable
     /// </summary>
     internal PipelineComponent Component => _component;
 
+    internal PipelineTelemetry? Telemetry => _telemetry;
+
     /// <summary>
     /// Gets the optional name of this pipeline, used in telemetry and diagnostics.
     /// </summary>
@@ -222,24 +224,7 @@ public sealed class Pipeline : IDisposable, IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(action);
         ArgumentNullException.ThrowIfNull(context);
-        context.PipelineName = _name;
-        context.Telemetry = _telemetry;
-
-        // The context is caller-owned and may outlive this call, so release the terminal slot
-        // when this call took it and finished synchronously. If it suspended, the slot is left
-        // set; a later execution on this context then sees it occupied and takes the closure-based
-        // chain — correct, just without the #4 saving. Clearing it on asynchronous completion
-        // would need an async wrapper, which allocates on every call that suspends — every real
-        // request through Resilion.Http's handler, which uses this method and returns the context
-        // to the pool (clearing the slot) anyway.
-        var ownsSlot = context.ChainTerminal is null;
-        var task = PipelineComponent.RunAsync(_component, ctx => action(state, ctx), context);
-        if (ownsSlot && task.IsCompleted)
-        {
-            context.ChainTerminal = null;
-        }
-
-        return task;
+        return CallerOwnedExecution.RunAsync(_component, ctx => action(state, ctx), context, _name, _telemetry);
     }
 
     // ──────────────────────────────────────────────────────────────────
@@ -359,26 +344,7 @@ public sealed class Pipeline : IDisposable, IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(action);
         ArgumentNullException.ThrowIfNull(context);
-        context.PipelineName = _name;
-        context.Telemetry = _telemetry;
-
-        // Marked synchronous like Execute's pooled context, but restored afterwards: this context
-        // is caller-owned and may be handed to ExecuteOutcomeAsync next without a pool round trip.
-        var wasSynchronous = context.IsSynchronous;
-        var ownsSlot = context.ChainTerminal is null;
-        context.IsSynchronous = true;
-        try
-        {
-            return PipelineComponent.Run(_component, ctx => action(state, ctx), context);
-        }
-        finally
-        {
-            context.IsSynchronous = wasSynchronous;
-            if (ownsSlot)
-            {
-                context.ChainTerminal = null;
-            }
-        }
+        return CallerOwnedExecution.Run(_component, ctx => action(state, ctx), context, _name, _telemetry);
     }
 
     private int _disposed;

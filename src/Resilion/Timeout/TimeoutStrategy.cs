@@ -15,11 +15,20 @@ internal sealed class TimeoutStrategy : Strategy
 
     private readonly TimeoutStrategyOptions _options;
     private readonly TimeProvider _timeProvider;
+    private readonly TimeoutSlotPool _pool;
 
     internal TimeoutStrategy(TimeoutStrategyOptions options, TimeProvider timeProvider)
     {
         _options = options;
         _timeProvider = timeProvider;
+        _pool = new TimeoutSlotPool(timeProvider);
+    }
+
+    /// <inheritdoc/>
+    public override void Dispose()
+    {
+        _pool.Dispose();
+        base.Dispose();
     }
 
     protected internal override async ValueTask<Outcome<TResult>> ExecuteAsync<TResult>(
@@ -37,62 +46,34 @@ internal sealed class TimeoutStrategy : Strategy
         }
 
         var previousToken = context.CancellationToken;
-        var cause = new CancellationCause();
-        var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(previousToken);
-        cause.Cts = linkedCts;
+        var slot = _pool.Rent();
+        slot.Arm(timeout);
 
         // Only pay for the registration when the caller's token can actually be cancelled. For a
         // default CancellationToken — the common case — nothing but the timer can cancel the
-        // linked source, so the cause is unambiguous without it.
+        // slot's token, so the cause is unambiguous without it. Registered after arming, so an
+        // already-cancelled caller token is recorded as the caller's cancellation at once.
         CancellationTokenRegistration userRegistration = default;
         if (previousToken.CanBeCanceled)
         {
             userRegistration = previousToken.Register(
-                static state => ((CancellationCause)state!).SetUser(),
-                cause,
+                static state => ((TimeoutSlot)state!).CancelByUser(),
+                slot,
                 useSynchronizationContext: false);
         }
 
-        var startTimestamp = _timeProvider.GetTimestamp();
-        ITimer? timer = null;
-
         try
         {
-            timer = _timeProvider.CreateTimer(
-                static state =>
-                {
-                    var c = (CancellationCause)state!;
-
-                    // Record the cause before propagating it. Any thread that can observe the
-                    // cancellation must already be able to see why it happened.
-                    c.SetTimeout();
-
-                    try
-                    {
-                        c.Cts.Cancel();
-                    }
-                    catch
-                    {
-                        // Suppress exceptions from timer callback to prevent process termination.
-                        // CancellationTokenSource.Cancel() can throw if user cancellation callbacks throw.
-                        // We can't log here safely on a thread pool timer thread, but the timeout has
-                        // already been triggered via cancellation request, so suppressing is acceptable.
-                    }
-                },
-                cause,
-                timeout,
-                System.Threading.Timeout.InfiniteTimeSpan);
-
-            context.CancellationToken = linkedCts.Token;
+            context.CancellationToken = slot.Token;
 
             try
             {
                 var outcome = await callback(context).ConfigureAwait(context.ContinueOnCapturedContext);
 
                 if (outcome.Exception is OperationCanceledException oce
-                    && WasCancelledByTimeout(cause))
+                    && WasCancelledByTimeout(slot))
                 {
-                    var elapsed = _timeProvider.GetElapsedTime(startTimestamp);
+                    var elapsed = _timeProvider.GetElapsedTime(slot.ArmedAt);
                     var result = await HandleTimeout<TResult>(context, timeout, elapsed, oce).ConfigureAwait(false);
                     StrategyActivity.SetOutcome(activity, "timeout");
                     return result;
@@ -101,9 +82,9 @@ internal sealed class TimeoutStrategy : Strategy
                 StrategyActivity.SetOutcome(activity, outcome.IsSuccess ? "success" : "failure");
                 return outcome;
             }
-            catch (OperationCanceledException oce) when (WasCancelledByTimeout(cause))
+            catch (OperationCanceledException oce) when (WasCancelledByTimeout(slot))
             {
-                var elapsed = _timeProvider.GetElapsedTime(startTimestamp);
+                var elapsed = _timeProvider.GetElapsedTime(slot.ArmedAt);
                 var result = await HandleTimeout<TResult>(context, timeout, elapsed, oce).ConfigureAwait(false);
                 StrategyActivity.SetOutcome(activity, "timeout");
                 return result;
@@ -112,14 +93,11 @@ internal sealed class TimeoutStrategy : Strategy
         finally
         {
             context.CancellationToken = previousToken;
+
+            // Waits for a caller-cancellation callback already running, so the slot's state is
+            // final before the pool decides whether it can be reused.
             userRegistration.Dispose();
-
-            if (timer is not null)
-            {
-                await timer.DisposeAsync().ConfigureAwait(false);
-            }
-
-            linkedCts.Dispose();
+            _pool.Return(slot);
         }
     }
 
@@ -138,59 +116,31 @@ internal sealed class TimeoutStrategy : Strategy
         }
 
         var previousToken = context.CancellationToken;
-        var cause = new CancellationCause();
-        var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(previousToken);
-        cause.Cts = linkedCts;
+        var slot = _pool.Rent();
+        slot.Arm(timeout);
 
         // Only pay for the registration when the caller's token can actually be cancelled. For a
         // default CancellationToken — the common case — nothing but the timer can cancel the
-        // linked source, so the cause is unambiguous without it.
+        // slot's token, so the cause is unambiguous without it. Registered after arming, so an
+        // already-cancelled caller token is recorded as the caller's cancellation at once.
         CancellationTokenRegistration userRegistration = default;
         if (previousToken.CanBeCanceled)
         {
             userRegistration = previousToken.Register(
-                static state => ((CancellationCause)state!).SetUser(),
-                cause,
+                static state => ((TimeoutSlot)state!).CancelByUser(),
+                slot,
                 useSynchronizationContext: false);
         }
 
-        var startTimestamp = _timeProvider.GetTimestamp();
-        ITimer? timer = null;
-
         try
         {
-            timer = _timeProvider.CreateTimer(
-                static state =>
-                {
-                    var c = (CancellationCause)state!;
-
-                    // Record the cause before propagating it. Any thread that can observe the
-                    // cancellation must already be able to see why it happened.
-                    c.SetTimeout();
-
-                    try
-                    {
-                        c.Cts.Cancel();
-                    }
-                    catch
-                    {
-                        // Suppress exceptions from timer callback to prevent process termination.
-                        // CancellationTokenSource.Cancel() can throw if user cancellation callbacks throw.
-                        // We can't log here safely on a thread pool timer thread, but the timeout has
-                        // already been triggered via cancellation request, so suppressing is acceptable.
-                    }
-                },
-                cause,
-                timeout,
-                System.Threading.Timeout.InfiniteTimeSpan);
-
-            context.CancellationToken = linkedCts.Token;
+            context.CancellationToken = slot.Token;
             var outcome = callback(context);
 
             if (outcome.Exception is OperationCanceledException oce
-                && WasCancelledByTimeout(cause))
+                && WasCancelledByTimeout(slot))
             {
-                var elapsed = _timeProvider.GetElapsedTime(startTimestamp);
+                var elapsed = _timeProvider.GetElapsedTime(slot.ArmedAt);
                 HandleTimeoutSync(context, timeout, elapsed);
                 StrategyActivity.SetOutcome(activity, "timeout");
                 return Outcome<TResult>.FromException(
@@ -200,9 +150,9 @@ internal sealed class TimeoutStrategy : Strategy
             StrategyActivity.SetOutcome(activity, outcome.IsSuccess ? "success" : "failure");
             return outcome;
         }
-        catch (OperationCanceledException oce) when (WasCancelledByTimeout(cause))
+        catch (OperationCanceledException oce) when (WasCancelledByTimeout(slot))
         {
-            var elapsed = _timeProvider.GetElapsedTime(startTimestamp);
+            var elapsed = _timeProvider.GetElapsedTime(slot.ArmedAt);
             HandleTimeoutSync(context, timeout, elapsed);
             StrategyActivity.SetOutcome(activity, "timeout");
             return Outcome<TResult>.FromException(
@@ -211,9 +161,11 @@ internal sealed class TimeoutStrategy : Strategy
         finally
         {
             context.CancellationToken = previousToken;
+
+            // Waits for a caller-cancellation callback already running, so the slot's state is
+            // final before the pool decides whether it can be reused.
             userRegistration.Dispose();
-            timer?.Dispose();
-            linkedCts.Dispose();
+            _pool.Return(slot);
         }
     }
 
@@ -228,48 +180,11 @@ internal sealed class TimeoutStrategy : Strategy
     }
 
     /// <summary>
-    /// Determines whether the cancellation was caused by our timeout rather than the user's token.
-    /// This is a single volatile read of a cause recorded at the moment cancellation happened, so
-    /// there is no time-of-check/time-of-use window: a later cancellation from the other source
-    /// cannot retroactively change the answer.
+    /// Determines whether the cancellation was caused by our timeout rather than the caller's
+    /// token: a single read of the cause the slot recorded, by compare-and-swap, before it
+    /// cancelled. A later cancellation from the other source cannot change the answer.
     /// </summary>
-    private static bool WasCancelledByTimeout(CancellationCause cause) => cause.WasTimeout;
-
-    /// <summary>
-    /// Records which cause cancelled the linked token <em>first</em>. The first writer wins via
-    /// compare-and-swap, which is what makes classification race-free.
-    /// </summary>
-    /// <remarks>
-    /// Reading <c>linkedCts.IsCancellationRequested &amp;&amp; !userToken.IsCancellationRequested</c>
-    /// instead is two separate reads, and the user token can change between them — misclassifying
-    /// user cancellation as a timeout. Pre-capturing the user token's state before the callback does
-    /// not fix it either; it only reverses the direction of the error, turning a real timeout into a
-    /// reported user cancellation when the user cancels after the timer fires. The question that
-    /// actually needs answering is "which happened first?", so that is what this records.
-    /// <para>
-    /// Ordering is guaranteed: <see cref="CancellationTokenSource"/> invokes callbacks in reverse
-    /// registration order, and the linked source's internal propagation registration is created by
-    /// <c>CreateLinkedTokenSource</c> — before ours. So on user cancellation <c>SetUser</c> runs
-    /// before <c>linkedCts</c> reports cancellation. The timer calls <c>SetTimeout</c> before
-    /// <c>Cancel</c>. Either way the cause is recorded before any consumer can observe the effect.
-    /// </para>
-    /// </remarks>
-    private sealed class CancellationCause
-    {
-        private const int None = 0;
-        private const int Timeout = 1;
-        private const int User = 2;
-
-        private int _cause;
-
-        internal CancellationTokenSource Cts = null!;
-
-        internal void SetTimeout() => Interlocked.CompareExchange(ref _cause, Timeout, None);
-
-        internal void SetUser() => Interlocked.CompareExchange(ref _cause, User, None);
-
-        internal bool WasTimeout => Volatile.Read(ref _cause) == Timeout;
-    }
+    private static bool WasCancelledByTimeout(TimeoutSlot slot) => slot.WasTimeout;
 
     /// <summary>
     /// Handles timeout on the async path. Preserves the original OCE as inner exception.

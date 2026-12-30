@@ -189,7 +189,10 @@ internal sealed class ResilienceHandler : DelegatingHandler
         SendState state,
         ResilienceContext context)
     {
-        var message = BeginAttempt(state, context);
+        if (!TryBeginAttempt(state, context, out var message, out var failed))
+        {
+            return failed;
+        }
 
         try
         {
@@ -220,7 +223,10 @@ internal sealed class ResilienceHandler : DelegatingHandler
         SendState state,
         ResilienceContext context)
     {
-        var message = BeginAttempt(state, context);
+        if (!TryBeginAttempt(state, context, out var message, out var failed))
+        {
+            return failed;
+        }
 
         try
         {
@@ -277,25 +283,83 @@ internal sealed class ResilienceHandler : DelegatingHandler
     }
 
     /// <summary>
+    /// Starts an attempt, turning a failure to prepare its message — a throwing
+    /// <see cref="HttpStandardHedgingOptions.RouteAttempt"/>, say — into that attempt's outcome
+    /// rather than an exception that escapes the strategies.
+    /// </summary>
+    private bool TryBeginAttempt(
+        SendState state,
+        ResilienceContext context,
+        out HttpRequestMessage message,
+        out Outcome<HttpResponseMessage> failed)
+    {
+        try
+        {
+            message = BeginAttempt(state, context);
+            failed = default;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            message = null!;
+            failed = Outcome<HttpResponseMessage>.FromException(ex);
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Starts an attempt and returns the message it sends.
     /// </summary>
     private HttpRequestMessage BeginAttempt(SendState state, ResilienceContext context)
     {
-        // Return value unused: the index only mattered to the old per-attempt branch. The call
-        // itself is load-bearing — it is what triggers eager disposal of the previous response.
-        state.Tracker.BeginAttempt();
+        // The call is load-bearing beyond the index: it triggers eager disposal of the previous
+        // response.
+        var attemptNumber = state.Tracker.BeginAttempt();
 
         // ReuseRequest reuses the original on EVERY attempt, not just the first. Cloning a
         // later attempt here would clone against a null buffered body — this mode never buffers —
         // and silently send an empty request, which is why the condition is on the mode alone.
-        var message = _replay == HttpRequestReplay.ReuseRequest
-            ? state.Request
-            : HttpRequestMessageCloner.Clone(state.Request, state.BufferedContent);
+        if (_replay == HttpRequestReplay.ReuseRequest)
+        {
+            context.Properties.Set(HttpResilienceKeys.RequestMessage, state.Request);
+            return state.Request;
+        }
+
+        // Routed before cloning, so a throwing router leaves no clone behind. Never applied to
+        // ReuseRequest, above: that would rewrite the caller's own request.
+        var route = context.Properties.TryGetValue(HttpResilienceKeys.AttemptRouter, out var router) && router is not null
+            ? Route(router, attemptNumber, state.Request)
+            : null;
+
+        var message = HttpRequestMessageCloner.Clone(state.Request, state.BufferedContent);
+        if (route is not null)
+        {
+            message.RequestUri = route;
+        }
 
         // Overwritten per attempt so GetRequestMessage() from a callback sees this attempt's
         // message rather than the first one's.
         context.Properties.Set(HttpResilienceKeys.RequestMessage, message);
         return message;
+    }
+
+    /// <summary>
+    /// Asks <paramref name="router"/> for an attempt's URI, resolving a relative answer against the
+    /// original request's URI.
+    /// </summary>
+    private static Uri? Route(Func<HttpRoutingArgs, Uri?> router, int attemptNumber, HttpRequestMessage request)
+    {
+        var uri = router(new HttpRoutingArgs(attemptNumber, request));
+        if (uri is null || uri.IsAbsoluteUri)
+        {
+            return uri;
+        }
+
+        return request.RequestUri is { IsAbsoluteUri: true } original
+            ? new Uri(original, uri)
+            : throw new InvalidOperationException(
+                $"RouteAttempt returned the relative URI '{uri}', but the request has no absolute " +
+                "URI to resolve it against. Return an absolute URI.");
     }
 
     /// <summary>
