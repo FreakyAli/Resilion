@@ -66,29 +66,35 @@ internal sealed class TimeoutStrategy : Strategy
         {
             context.CancellationToken = slot.Token;
 
+            // Only the callback runs inside the catch. Timeout handling runs after it, so an
+            // OperationCanceledException from an OnTimeout handler or a telemetry listener
+            // propagates instead of being taken for a second timeout.
+            Outcome<TResult> outcome;
+            OperationCanceledException? timedOut = null;
             try
             {
-                var outcome = await callback(context).ConfigureAwait(context.ContinueOnCapturedContext);
-
-                if (outcome.Exception is OperationCanceledException oce
-                    && WasCancelledByTimeout(slot))
+                outcome = await callback(context).ConfigureAwait(context.ContinueOnCapturedContext);
+                if (outcome.Exception is OperationCanceledException oce && WasCancelledByTimeout(slot))
                 {
-                    var elapsed = _timeProvider.GetElapsedTime(slot.ArmedAt);
-                    var result = await HandleTimeout<TResult>(context, timeout, elapsed, oce).ConfigureAwait(false);
-                    StrategyActivity.SetOutcome(activity, "timeout");
-                    return result;
+                    timedOut = oce;
                 }
-
-                StrategyActivity.SetOutcome(activity, outcome.IsSuccess ? "success" : "failure");
-                return outcome;
             }
             catch (OperationCanceledException oce) when (WasCancelledByTimeout(slot))
             {
+                outcome = default;
+                timedOut = oce;
+            }
+
+            if (timedOut is not null)
+            {
                 var elapsed = _timeProvider.GetElapsedTime(slot.ArmedAt);
-                var result = await HandleTimeout<TResult>(context, timeout, elapsed, oce).ConfigureAwait(false);
+                var result = await HandleTimeout<TResult>(context, timeout, elapsed, timedOut).ConfigureAwait(false);
                 StrategyActivity.SetOutcome(activity, "timeout");
                 return result;
             }
+
+            StrategyActivity.SetOutcome(activity, outcome.IsSuccess ? "success" : "failure");
+            return outcome;
         }
         finally
         {
@@ -135,28 +141,35 @@ internal sealed class TimeoutStrategy : Strategy
         try
         {
             context.CancellationToken = slot.Token;
-            var outcome = callback(context);
 
-            if (outcome.Exception is OperationCanceledException oce
-                && WasCancelledByTimeout(slot))
+            // Only the callback runs inside the catch; see the async path.
+            Outcome<TResult> outcome;
+            OperationCanceledException? timedOut = null;
+            try
+            {
+                outcome = callback(context);
+                if (outcome.Exception is OperationCanceledException oce && WasCancelledByTimeout(slot))
+                {
+                    timedOut = oce;
+                }
+            }
+            catch (OperationCanceledException oce) when (WasCancelledByTimeout(slot))
+            {
+                outcome = default;
+                timedOut = oce;
+            }
+
+            if (timedOut is not null)
             {
                 var elapsed = _timeProvider.GetElapsedTime(slot.ArmedAt);
                 HandleTimeoutSync(context, timeout, elapsed);
                 StrategyActivity.SetOutcome(activity, "timeout");
                 return Outcome<TResult>.FromException(
-                    new TimeoutRejectedException(timeout, elapsed, oce));
+                    new TimeoutRejectedException(timeout, elapsed, timedOut));
             }
 
             StrategyActivity.SetOutcome(activity, outcome.IsSuccess ? "success" : "failure");
             return outcome;
-        }
-        catch (OperationCanceledException oce) when (WasCancelledByTimeout(slot))
-        {
-            var elapsed = _timeProvider.GetElapsedTime(slot.ArmedAt);
-            HandleTimeoutSync(context, timeout, elapsed);
-            StrategyActivity.SetOutcome(activity, "timeout");
-            return Outcome<TResult>.FromException(
-                new TimeoutRejectedException(timeout, elapsed, oce));
         }
         finally
         {

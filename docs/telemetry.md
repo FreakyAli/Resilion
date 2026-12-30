@@ -72,7 +72,7 @@ Default severities:
 | Event | Severity |
 |-------|----------|
 | Retry, fallback, hedged attempt | `Warning` |
-| Circuit opened or isolated | `Error` |
+| Circuit opened | `Error` |
 | Circuit half-open | `Warning` |
 | Circuit closed | `Information` |
 | Timeout, rate-limiter rejection | `Error` |

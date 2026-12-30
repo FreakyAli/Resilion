@@ -279,4 +279,18 @@ public class ConfigurationBindingTests
         Assert.Throws<ArgumentNullException>(() => builder.AddStandardResilienceHandler((IConfigurationSection)null!));
         Assert.Throws<ArgumentNullException>(() => builder.AddStandardHedgingHandler((IConfigurationSection)null!));
     }
+
+    [Fact]
+    public void ThroughputOnly_KeepsTheHttpBreakerDefaults_OnBothHandlers()
+    {
+        var section = Section(("CircuitBreaker:MinimumThroughput", "20"));
+
+        var standard = new HttpStandardResilienceOptions();
+        Bind<HttpStandardResilienceConfiguration>(section).ApplyTo(standard);
+        Assert.Equal(new HttpStandardResilienceOptions().CircuitBreaker with { MinimumThroughput = 20 }, standard.CircuitBreaker);
+
+        var hedging = new HttpStandardHedgingOptions();
+        Bind<HttpStandardHedgingConfiguration>(section).ApplyTo(hedging);
+        Assert.Equal(new HttpStandardHedgingOptions().CircuitBreaker with { MinimumThroughput = 20 }, hedging.CircuitBreaker);
+    }
 }

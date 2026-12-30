@@ -468,4 +468,70 @@ public class TimeoutStrategyTests
         var ex = await Assert.ThrowsAsync<TimeoutRejectedException>(() => task);
         Assert.IsAssignableFrom<OperationCanceledException>(ex.InnerException);
     }
+
+    // ──────────────────────────────────────────────────────────────────
+    // Timeout handling that throws is not handled again
+    // ──────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Async_OnTimeoutThrowsCancellation_RunsOnceAndPropagates()
+    {
+        var fakeTime = new FakeTimeProvider();
+        var calls = 0;
+        var pipeline = Pipeline.Create(b =>
+        {
+            b.TimeProvider = fakeTime;
+            b.AddTimeout(new TimeoutStrategyOptions
+            {
+                Timeout = TimeSpan.FromSeconds(5),
+                OnTimeout = _ =>
+                {
+                    calls++;
+                    throw new OperationCanceledException("handler");
+                },
+            });
+        });
+
+        var task = pipeline.ExecuteAsync(async ct =>
+        {
+            await Task.Delay(TimeSpan.FromMinutes(1), fakeTime, ct);
+            return 0;
+        }).AsTask();
+
+        fakeTime.Advance(TimeSpan.FromSeconds(6));
+
+        var ex = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+        Assert.Equal("handler", ex.Message);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public void Sync_OnTimeoutThrowsCancellation_RunsOnceAndPropagates()
+    {
+        var fakeTime = new FakeTimeProvider();
+        var calls = 0;
+        var pipeline = Pipeline.Create(b =>
+        {
+            b.TimeProvider = fakeTime;
+            b.AddTimeout(new TimeoutStrategyOptions
+            {
+                Timeout = TimeSpan.FromSeconds(5),
+                OnTimeout = _ =>
+                {
+                    calls++;
+                    throw new OperationCanceledException("handler");
+                },
+            });
+        });
+
+        var ex = Assert.ThrowsAny<OperationCanceledException>(() => pipeline.Execute(ct =>
+        {
+            fakeTime.Advance(TimeSpan.FromSeconds(6));
+            ct.ThrowIfCancellationRequested();
+            return 0;
+        }));
+
+        Assert.Equal("handler", ex.Message);
+        Assert.Equal(1, calls);
+    }
 }

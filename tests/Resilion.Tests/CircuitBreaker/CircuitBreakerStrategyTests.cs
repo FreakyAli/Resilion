@@ -487,4 +487,90 @@ public class CircuitBreakerStrategyTests
         Assert.Equal(2, capturedArgs.Count);
         Assert.Equal(2, capturedArgs[1].FailureCount);
     }
+
+    // ──────────────────────────────────────────────────────────────────
+    // HalfOpen — the transition's event throws
+    // ──────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task HalfOpen_OnHalfOpenedThrows_ReleasesTheProbe()
+    {
+        var fakeTime = new FakeTimeProvider();
+        var throwOnce = true;
+        var pipeline = Pipeline.Create(b =>
+        {
+            b.TimeProvider = fakeTime;
+            b.AddCircuitBreaker(new CircuitBreakerStrategyOptions
+            {
+                FailureRatioThreshold = 0.5,
+                MinimumThroughput = 2,
+                SamplingDuration = TimeSpan.FromSeconds(30),
+                BreakDuration = TimeSpan.FromSeconds(5),
+                OnHalfOpened = _ =>
+                {
+                    if (throwOnce)
+                    {
+                        throwOnce = false;
+                        throw new InvalidTimeZoneException("handler");
+                    }
+
+                    return default;
+                },
+            });
+        });
+
+        for (var i = 0; i < 2; i++)
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                pipeline.ExecuteAsync<int>(ct => throw new InvalidOperationException("fail")).AsTask());
+        }
+
+        fakeTime.Advance(TimeSpan.FromSeconds(6));
+
+        await Assert.ThrowsAsync<InvalidTimeZoneException>(() =>
+            pipeline.ExecuteAsync(ct => new ValueTask<int>(1)).AsTask());
+
+        // The failed call never ran, so the probe must be free for the next one.
+        Assert.Equal(42, await pipeline.ExecuteAsync(ct => new ValueTask<int>(42)));
+    }
+
+    [Fact]
+    public void Sync_HalfOpen_TelemetryListenerThrows_ReleasesTheProbe()
+    {
+        var fakeTime = new FakeTimeProvider();
+        var throwOnce = true;
+        var telemetry = new ResilionTelemetryOptions();
+        telemetry.TelemetryListeners.Add(e =>
+        {
+            if (throwOnce && e.Severity == ResilienceEventSeverity.Warning)
+            {
+                throwOnce = false;
+                throw new InvalidTimeZoneException("listener");
+            }
+        });
+
+        var pipeline = Pipeline.Create(b =>
+        {
+            b.TimeProvider = fakeTime;
+            b.TelemetryOptions = telemetry;
+            b.AddCircuitBreaker(new CircuitBreakerStrategyOptions
+            {
+                FailureRatioThreshold = 0.5,
+                MinimumThroughput = 2,
+                SamplingDuration = TimeSpan.FromSeconds(30),
+                BreakDuration = TimeSpan.FromSeconds(5),
+            });
+        });
+
+        for (var i = 0; i < 2; i++)
+        {
+            Assert.Throws<InvalidOperationException>(() =>
+                pipeline.Execute<int>(ct => throw new InvalidOperationException("fail")));
+        }
+
+        fakeTime.Advance(TimeSpan.FromSeconds(6));
+
+        Assert.Throws<InvalidTimeZoneException>(() => pipeline.Execute(ct => 1));
+        Assert.Equal(42, pipeline.Execute(ct => 42));
+    }
 }
