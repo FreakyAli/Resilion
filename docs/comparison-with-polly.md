@@ -84,22 +84,19 @@ These were listed here as reasons to choose Polly and no longer are:
 | A way to observe circuit state | `CircuitBreakerStateProvider` |
 | `IConfiguration` binding for strategy options | `Resilion.Extensions.Configuration` DTOs with `ToOptions()` |
 | Chaos engineering (Polly's Simmy) | `Resilion.Chaos` — fault, outcome, latency and behavior injection |
+| Telemetry enrichment (`MeteringEnricher`, listeners, severity) | `PipelineBuilderBase.TelemetryOptions` — see [telemetry.md](telemetry.md#enrichment-listeners-and-severity) |
 
 ## Roadmap to close the gap
 
-Every item above that Resilion doesn't have yet is tracked with a concrete design in
-[future-plans.md](future-plans.md):
+Each gap above that Resilion intends to close has an entry in [future-plans.md](future-plans.md):
 
 | Feature | Priority | Target | future-plans.md item |
 |---------|----------|--------|----------------------|
-| Telemetry enrichment | Lower | unscheduled | #45 |
+| Per-endpoint hedging routing | P2 | unscheduled | #74 |
+| `IConfiguration` binding for the standard HTTP handlers' options | P2 | unscheduled | #75 |
 
-**None of these ship in 1.0.** 1.0 is scoped to making what the library already claims actually
-true — see the P0 section of [future-plans.md](future-plans.md). These are capabilities Resilion
-*lacks*, which you can plan around; a 1.0 should not ship promises it doesn't keep.
-
-Numbers refer to entries in [future-plans.md](future-plans.md). If a number here has no entry
-there, that is a bug in the docs — see [verification.md](verification.md).
+Synchronous `Send` on the parallel hedging handler is not planned, because synchronous hedging
+cannot run attempts at the same time.
 
 A `Resilion.Testing` package is **not** on this list any more. It was deferred rather than
 scheduled: the two things it would actually have provided that nothing else could — a way to read

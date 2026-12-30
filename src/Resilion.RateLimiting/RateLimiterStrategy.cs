@@ -77,7 +77,7 @@ internal sealed class RateLimiterStrategy : Strategy
     {
         var retryAfter = GetRetryAfter(lease);
 
-        Resilion.ResilionTelemetry.RateLimiterRejections.Add(1, new(Resilion.ResilionTelemetry.PipelineNameTag, context.PipelineName), new(Resilion.ResilionTelemetry.OperationKeyTag, context.OperationKey));
+        Resilion.TelemetryEmitter.Emit(Resilion.ResilionTelemetry.RateLimiterRejections, Resilion.ResilienceEventSeverity.Error, context);
 
         if (_options.OnRejected is { } handler)
         {
@@ -94,7 +94,7 @@ internal sealed class RateLimiterStrategy : Strategy
     {
         var retryAfter = GetRetryAfter(lease);
 
-        Resilion.ResilionTelemetry.RateLimiterRejections.Add(1, new(Resilion.ResilionTelemetry.PipelineNameTag, context.PipelineName), new(Resilion.ResilionTelemetry.OperationKeyTag, context.OperationKey));
+        Resilion.TelemetryEmitter.Emit(Resilion.ResilionTelemetry.RateLimiterRejections, Resilion.ResilienceEventSeverity.Error, context);
 
         if (_options.OnRejected is { } handler)
         {

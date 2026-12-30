@@ -244,8 +244,5 @@ internal static class RetryLoop
     }
 
     private static void RecordAttempt(ResilienceContext context)
-        => ResilionTelemetry.RetryAttempts.Add(
-            1,
-            new(ResilionTelemetry.PipelineNameTag, context.PipelineName),
-            new(ResilionTelemetry.OperationKeyTag, context.OperationKey));
+        => TelemetryEmitter.Emit(ResilionTelemetry.RetryAttempts, ResilienceEventSeverity.Warning, context);
 }

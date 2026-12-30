@@ -16,6 +16,7 @@ public sealed class Pipeline<TResult> : IDisposable, IAsyncDisposable
     private readonly PipelineComponent _component;
     private readonly ResilienceContextPool _pool;
     private readonly string? _name;
+    private readonly PipelineTelemetry? _telemetry;
 
     /// <summary>
     /// Gets whether executing this pipeline may invoke your callback again while an earlier
@@ -37,12 +38,13 @@ public sealed class Pipeline<TResult> : IDisposable, IAsyncDisposable
     /// </remarks>
     public bool MayRunAttemptsConcurrently { get; }
 
-    internal Pipeline(PipelineComponent component, ResilienceContextPool? pool = null, string? name = null)
+    internal Pipeline(PipelineComponent component, ResilienceContextPool? pool = null, string? name = null, PipelineTelemetry? telemetry = null)
     {
         _component = component;
         MayRunAttemptsConcurrently = component.MayRunAttemptsConcurrently;
         _pool = pool ?? ResilienceContextPool.Shared;
         _name = name;
+        _telemetry = telemetry;
     }
 
     /// <summary>
@@ -83,6 +85,7 @@ public sealed class Pipeline<TResult> : IDisposable, IAsyncDisposable
         {
             // Set pipeline name in context for telemetry correlation
             context.PipelineName = _name;
+            context.Telemetry = _telemetry;
 
             var outcome = await PipelineComponent.RunAsync<TResult>(
                 _component,
@@ -138,6 +141,7 @@ public sealed class Pipeline<TResult> : IDisposable, IAsyncDisposable
         ArgumentNullException.ThrowIfNull(action);
         ArgumentNullException.ThrowIfNull(context);
         context.PipelineName = _name;
+        context.Telemetry = _telemetry;
 
         // The context is caller-owned and may outlive this call, so release the terminal slot
         // when this call took it and finished synchronously. If it suspended, the slot is left
@@ -178,6 +182,7 @@ public sealed class Pipeline<TResult> : IDisposable, IAsyncDisposable
         context.IsSynchronous = true;
         // Set pipeline name in context for telemetry correlation
         context.PipelineName = _name;
+        context.Telemetry = _telemetry;
         try
         {
             var outcome = PipelineComponent.Run<TResult>(
@@ -249,6 +254,7 @@ public sealed class Pipeline<TResult> : IDisposable, IAsyncDisposable
         ArgumentNullException.ThrowIfNull(action);
         ArgumentNullException.ThrowIfNull(context);
         context.PipelineName = _name;
+        context.Telemetry = _telemetry;
 
         // Marked synchronous like Execute's pooled context, but restored afterwards: this context
         // is caller-owned and may be handed to ExecuteOutcomeAsync next without a pool round trip.

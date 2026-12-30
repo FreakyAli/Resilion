@@ -67,7 +67,9 @@ Resilion.Extensions.ResiliencePipelineRegistry<TKey>.InvalidatePipeline(TKey key
 Resilion.Extensions.ResiliencePipelineRegistry<TKey>.InvalidatePipeline<TResult>(TKey key) -> bool
 Resilion.Extensions.ResiliencePipelineRegistry<TKey>.OnPipelineReplaced.get -> System.Action<Resilion.Extensions.PipelineReplacedArgs<TKey>>?
 Resilion.Extensions.ResiliencePipelineRegistry<TKey>.OnPipelineReplaced.set -> void
+Resilion.Extensions.ResiliencePipelineRegistry<TKey>.RegisterPipeline(TKey key, System.Action<Resilion.PipelineBuilder!, System.IServiceProvider!>! configure) -> void
 Resilion.Extensions.ResiliencePipelineRegistry<TKey>.RegisterPipeline(TKey key, System.Action<Resilion.PipelineBuilder!>! configure) -> void
+Resilion.Extensions.ResiliencePipelineRegistry<TKey>.RegisterPipeline<TResult>(TKey key, System.Action<Resilion.PipelineBuilder<TResult>!, System.IServiceProvider!>! configure) -> void
 Resilion.Extensions.ResiliencePipelineRegistry<TKey>.RegisterPipeline<TResult>(TKey key, System.Action<Resilion.PipelineBuilder<TResult>!>! configure) -> void
 Resilion.Extensions.ResiliencePipelineRegistry<TKey>.ResiliencePipelineRegistry() -> void
 Resilion.Extensions.ResiliencePipelineRegistry<TKey>.TryGetPipeline(TKey key, out Resilion.Pipeline? pipeline) -> bool

@@ -169,7 +169,9 @@ Resilion.Pipeline.Execute<TResult>(System.Func<System.Threading.CancellationToke
 Resilion.Pipeline.ExecuteAsync(System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! action, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Resilion.Pipeline.ExecuteAsync<TResult, TState>(System.Func<TState, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<TResult>>! action, TState state, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<TResult>
 Resilion.Pipeline.ExecuteAsync<TResult>(System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<TResult>>! action, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<TResult>
+Resilion.Pipeline.ExecuteOutcome<TResult, TState>(System.Func<TState, Resilion.ResilienceContext!, Resilion.Outcome<TResult>>! action, TState state, Resilion.ResilienceContext! context) -> Resilion.Outcome<TResult>
 Resilion.Pipeline.ExecuteOutcomeAsync<TResult, TState>(System.Func<TState, Resilion.ResilienceContext!, System.Threading.Tasks.ValueTask<Resilion.Outcome<TResult>>>! action, TState state, Resilion.ResilienceContext! context) -> System.Threading.Tasks.ValueTask<Resilion.Outcome<TResult>>
+Resilion.Pipeline.MayRunAttemptsConcurrently.get -> bool
 Resilion.Pipeline.Name.get -> string?
 Resilion.Pipeline<TResult>
 Resilion.Pipeline<TResult>.Dispose() -> void
@@ -178,7 +180,9 @@ Resilion.Pipeline<TResult>.Execute(System.Func<System.Threading.CancellationToke
 Resilion.Pipeline<TResult>.Execute<TState>(System.Func<TState, System.Threading.CancellationToken, TResult>! action, TState state, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> TResult
 Resilion.Pipeline<TResult>.ExecuteAsync(System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<TResult>>! action, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<TResult>
 Resilion.Pipeline<TResult>.ExecuteAsync<TState>(System.Func<TState, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<TResult>>! action, TState state, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<TResult>
+Resilion.Pipeline<TResult>.ExecuteOutcome<TState>(System.Func<TState, Resilion.ResilienceContext!, Resilion.Outcome<TResult>>! action, TState state, Resilion.ResilienceContext! context) -> Resilion.Outcome<TResult>
 Resilion.Pipeline<TResult>.ExecuteOutcomeAsync<TState>(System.Func<TState, Resilion.ResilienceContext!, System.Threading.Tasks.ValueTask<Resilion.Outcome<TResult>>>! action, TState state, Resilion.ResilienceContext! context) -> System.Threading.Tasks.ValueTask<Resilion.Outcome<TResult>>
+Resilion.Pipeline<TResult>.MayRunAttemptsConcurrently.get -> bool
 Resilion.Pipeline<TResult>.Name.get -> string?
 Resilion.PipelineBuilder
 Resilion.PipelineBuilder.AddPipeline(Resilion.Pipeline! pipeline) -> Resilion.PipelineBuilder!
@@ -233,6 +237,7 @@ Resilion.ResilienceContextPool.Rent(System.Threading.CancellationToken cancellat
 Resilion.ResilienceContextPool.ResilienceContextPool(int maxPoolSize = 256) -> void
 Resilion.ResilienceContextPool.Return(Resilion.ResilienceContext! context) -> void
 Resilion.ResilienceEventHandler<TArgs>
+Resilion.ResilienceEventHandlerExtensions
 Resilion.ResilienceProperties
 Resilion.ResilienceProperties.Count.get -> int
 Resilion.ResilienceProperties.GetValue<TValue>(Resilion.ResiliencePropertyKey<TValue> key, TValue defaultValue = default(TValue)) -> TValue
@@ -277,10 +282,30 @@ Resilion.RetryDelayContext.AttemptNumber.get -> int
 Resilion.RetryDelayContext.AttemptNumber.init -> void
 Resilion.RetryDelayContext.RetryDelayContext() -> void
 Resilion.RetryDelayContext.RetryDelayContext(int AttemptNumber) -> void
+Resilion.RetryDelayGeneratorArgs
+Resilion.RetryDelayGeneratorArgs.AttemptNumber.get -> int
+Resilion.RetryDelayGeneratorArgs.AttemptNumber.init -> void
+Resilion.RetryDelayGeneratorArgs.Context.get -> Resilion.ResilienceContext!
+Resilion.RetryDelayGeneratorArgs.Context.init -> void
+Resilion.RetryDelayGeneratorArgs.Exception.get -> System.Exception!
+Resilion.RetryDelayGeneratorArgs.Exception.init -> void
+Resilion.RetryDelayGeneratorArgs.RetryDelayGeneratorArgs() -> void
+Resilion.RetryDelayGeneratorArgs.RetryDelayGeneratorArgs(int AttemptNumber, System.Exception! Exception, Resilion.ResilienceContext! Context) -> void
+Resilion.RetryDelayGeneratorArgs<TResult>
+Resilion.RetryDelayGeneratorArgs<TResult>.AttemptNumber.get -> int
+Resilion.RetryDelayGeneratorArgs<TResult>.AttemptNumber.init -> void
+Resilion.RetryDelayGeneratorArgs<TResult>.Context.get -> Resilion.ResilienceContext!
+Resilion.RetryDelayGeneratorArgs<TResult>.Context.init -> void
+Resilion.RetryDelayGeneratorArgs<TResult>.Outcome.get -> Resilion.Outcome<TResult>
+Resilion.RetryDelayGeneratorArgs<TResult>.Outcome.init -> void
+Resilion.RetryDelayGeneratorArgs<TResult>.RetryDelayGeneratorArgs() -> void
+Resilion.RetryDelayGeneratorArgs<TResult>.RetryDelayGeneratorArgs(int AttemptNumber, Resilion.Outcome<TResult> Outcome, Resilion.ResilienceContext! Context) -> void
 Resilion.RetryExtensions
 Resilion.RetryStrategyOptions
 Resilion.RetryStrategyOptions.Delay.get -> Resilion.RetryDelay!
 Resilion.RetryStrategyOptions.Delay.init -> void
+Resilion.RetryStrategyOptions.DelayGenerator.get -> System.Func<Resilion.RetryDelayGeneratorArgs, System.TimeSpan?>?
+Resilion.RetryStrategyOptions.DelayGenerator.init -> void
 Resilion.RetryStrategyOptions.MaxDelay.get -> System.TimeSpan?
 Resilion.RetryStrategyOptions.MaxDelay.init -> void
 Resilion.RetryStrategyOptions.MaxRetryAttempts.get -> int
@@ -294,6 +319,8 @@ Resilion.RetryStrategyOptions.UseJitter.init -> void
 Resilion.RetryStrategyOptions<TResult>
 Resilion.RetryStrategyOptions<TResult>.Delay.get -> Resilion.RetryDelay!
 Resilion.RetryStrategyOptions<TResult>.Delay.init -> void
+Resilion.RetryStrategyOptions<TResult>.DelayGenerator.get -> System.Func<Resilion.RetryDelayGeneratorArgs<TResult>, System.TimeSpan?>?
+Resilion.RetryStrategyOptions<TResult>.DelayGenerator.init -> void
 Resilion.RetryStrategyOptions<TResult>.MaxDelay.get -> System.TimeSpan?
 Resilion.RetryStrategyOptions<TResult>.MaxDelay.init -> void
 Resilion.RetryStrategyOptions<TResult>.MaxRetryAttempts.get -> int
@@ -340,6 +367,8 @@ override Resilion.ResiliencePropertyKey<TValue>.ToString() -> string!
 static Resilion.CircuitBreakerExtensions.AddCircuitBreaker(this Resilion.PipelineBuilder! builder, Resilion.CircuitBreakerStrategyOptions? options = null) -> Resilion.PipelineBuilder!
 static Resilion.CircuitBreakerExtensions.AddCircuitBreaker<TResult>(this Resilion.PipelineBuilder<TResult>! builder, Resilion.CircuitBreakerStrategyOptions<TResult>! options) -> Resilion.PipelineBuilder<TResult>!
 static Resilion.CircuitBreakerExtensions.AddCircuitBreaker<TResult>(this Resilion.PipelineBuilder<TResult>! builder, Resilion.CircuitBreakerStrategyOptions? options = null) -> Resilion.PipelineBuilder<TResult>!
+static Resilion.FallbackAction<TResult>.From(System.Func<Resilion.FallbackContext<TResult>, TResult>! factory) -> Resilion.FallbackAction<TResult>
+static Resilion.FallbackAction<TResult>.FromAsync(System.Func<Resilion.FallbackContext<TResult>, System.Threading.Tasks.ValueTask<TResult>>! factory) -> Resilion.FallbackAction<TResult>
 static Resilion.FallbackAction<TResult>.implicit operator Resilion.FallbackAction<TResult>(System.Func<Resilion.FallbackContext<TResult>, System.Threading.Tasks.ValueTask<TResult>>! factory) -> Resilion.FallbackAction<TResult>
 static Resilion.FallbackAction<TResult>.implicit operator Resilion.FallbackAction<TResult>(System.Func<Resilion.FallbackContext<TResult>, TResult>! factory) -> Resilion.FallbackAction<TResult>
 static Resilion.FallbackAction<TResult>.implicit operator Resilion.FallbackAction<TResult>(TResult value) -> Resilion.FallbackAction<TResult>
@@ -357,6 +386,7 @@ static Resilion.Pipeline<TResult>.Empty.get -> Resilion.Pipeline<TResult>!
 static Resilion.PredicateBuilder.implicit operator System.Func<System.Exception!, bool>!(Resilion.PredicateBuilder! builder) -> System.Func<System.Exception!, bool>!
 static Resilion.PredicateBuilder<TResult>.implicit operator System.Func<Resilion.Outcome<TResult>, bool>!(Resilion.PredicateBuilder<TResult>! builder) -> System.Func<Resilion.Outcome<TResult>, bool>!
 static Resilion.ResilienceContextPool.Shared.get -> Resilion.ResilienceContextPool!
+static Resilion.ResilienceEventHandlerExtensions.InvokeSync<TArgs>(this Resilion.ResilienceEventHandler<TArgs>! handler, TArgs args) -> void
 static Resilion.ResiliencePropertyKey<TValue>.operator !=(Resilion.ResiliencePropertyKey<TValue> left, Resilion.ResiliencePropertyKey<TValue> right) -> bool
 static Resilion.ResiliencePropertyKey<TValue>.operator ==(Resilion.ResiliencePropertyKey<TValue> left, Resilion.ResiliencePropertyKey<TValue> right) -> bool
 static Resilion.RetryDelay.Constant(System.TimeSpan delay) -> Resilion.RetryDelay!

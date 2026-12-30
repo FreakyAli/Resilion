@@ -177,7 +177,7 @@ dotnet add package Resilion.Chaos
 | Package | Purpose | Dependencies |
 |---------|---------|-------------|
 | **Resilion** | Core library with all built-in strategies, metrics and spans | None |
-| **Resilion.Extensions** | DI registration, pipeline registry, reload, `IConfiguration` binding | Microsoft.Extensions.DependencyInjection.Abstractions, Microsoft.Extensions.Options |
+| **Resilion.Extensions** | DI registration, pipeline registry, reload, `IConfiguration` binding, `ILogger` bridge for telemetry | Microsoft.Extensions.DependencyInjection.Abstractions, Microsoft.Extensions.Logging.Abstractions, Microsoft.Extensions.Options |
 | **Resilion.RateLimiting** | Rate limiting strategy with multiple algorithms | System.Threading.RateLimiting |
 | **Resilion.Http** | `HttpClient` / `IHttpClientFactory` resilience handlers | Microsoft.Extensions.Http, Resilion.Extensions, Resilion.RateLimiting |
 | **Resilion.Chaos** | Fault, outcome, latency and behavior injection for resilience testing | None |
@@ -433,13 +433,14 @@ and the known limitations.
 ## Telemetry
 
 Resilion emits metrics on a `"Resilion"` `Meter` — retry attempts, circuit breaker state
-changes, timeout expirations, fallback activations, hedging attempts, and rate limiter
-rejections — with zero overhead until something subscribes. See
+changes, timeout expirations, fallback activations, hedging attempts, rate limiter
+rejections and chaos injections — with zero overhead until something subscribes. See
 [docs/telemetry.md](docs/telemetry.md) for the full instrument list and how to subscribe with
 `MeterListener`, `dotnet-counters`, or OpenTelemetry.
 
-There is no `ILogger` integration: Resilion emits metrics and spans, and anything you want
-logged goes through a callback on the strategy options, so the logger stays yours.
+Set `TelemetryOptions` on a builder to add tags to a pipeline's metrics, listen to its events or
+change their severity. The core package has no logger. `Resilion.Extensions` adds
+`AddLogging(ILogger)`, which logs each event at its severity.
 
 ## Supported .NET Versions
 

@@ -110,7 +110,7 @@ internal sealed class HedgingStrategy<TResult> : Strategy<TResult>
                 }
                 // Parallel mode (delay == 0): launch immediately, no waiting.
 
-                ResilionTelemetry.HedgingAttempts.Add(1, new(ResilionTelemetry.PipelineNameTag, context.PipelineName), new(ResilionTelemetry.OperationKeyTag, context.OperationKey));
+                TelemetryEmitter.Emit(ResilionTelemetry.HedgingAttempts, ResilienceEventSeverity.Warning, context);
 
                 // Fire OnHedging event.
                 if (_options.OnHedging is { } handler)
@@ -207,6 +207,7 @@ internal sealed class HedgingStrategy<TResult> : Strategy<TResult>
             var attemptContext = ResilienceContextPool.Shared.Rent(context.CancellationToken);
             attemptContext.OperationKey = context.OperationKey;
             attemptContext.PipelineName = context.PipelineName;
+            attemptContext.Telemetry = context.Telemetry;
             attemptContext.ContinueOnCapturedContext = context.ContinueOnCapturedContext;
             attemptContext.ChainTerminal = context.ChainTerminal;
             attemptContext.Properties.CopyFrom(context.Properties);
@@ -229,7 +230,7 @@ internal sealed class HedgingStrategy<TResult> : Strategy<TResult>
             {
                 // Mirror the async path: count the hedge launch regardless of whether an
                 // OnHedging handler is registered, so the counter and the event never disagree.
-                ResilionTelemetry.HedgingAttempts.Add(1, new(ResilionTelemetry.PipelineNameTag, context.PipelineName), new(ResilionTelemetry.OperationKeyTag, context.OperationKey));
+                TelemetryEmitter.Emit(ResilionTelemetry.HedgingAttempts, ResilienceEventSeverity.Warning, context);
 
                 if (_options.OnHedging is { } handler)
                 {
@@ -329,6 +330,7 @@ internal sealed class HedgingStrategy<TResult> : Strategy<TResult>
         var attemptContext = ResilienceContextPool.Shared.Rent();
         attemptContext.OperationKey = context.OperationKey;
         attemptContext.PipelineName = context.PipelineName;
+        attemptContext.Telemetry = context.Telemetry;
         attemptContext.ContinueOnCapturedContext = context.ContinueOnCapturedContext;
         attemptContext.ChainTerminal = context.ChainTerminal;
         attemptContext.Properties.CopyFrom(context.Properties);

@@ -1,0 +1,54 @@
+# Resilion
+
+> Resilion is a resilience library for .NET 8+: retry, circuit breaker, timeout, fallback, rate limiting, hedging and chaos injection, composed into pipelines. The core `Resilion` package has no external dependencies. It is free and Apache-2.0 licensed, and is an alternative to Polly v8.
+
+Key facts for generating correct code:
+
+- Build a pipeline with `Pipeline.Create(b => b.AddTimeout(...).AddRetry(...))` for an untyped pipeline (exceptions only), or `Pipeline.Create<T>(b => ...)` for a typed one. Fallback, hedging and result-based predicates need the typed `Pipeline<T>`. Build once and reuse: pipelines are immutable and thread-safe.
+- Strategies run outermost to innermost: the first one added sees each call first. Placing the circuit breaker outside retry, or fallback anywhere but outermost, throws at build by default (`ThrowOnOrderingErrors`).
+- Execute with `ExecuteAsync`, `Execute` (runs every strategy on a real synchronous path; the README lists the exceptions) or `ExecuteOutcomeAsync`/`ExecuteOutcome` (returns an `Outcome<T>` instead of throwing; the caller owns the `ResilienceContext`, rented from `ResilienceContextPool`).
+- Options are records with `init` properties, so modify them with `with { ... }`. Retry delays use the `RetryDelay` union: `Constant`, `Linear`, `Exponential`, `Custom` or `None`. Event handlers such as `OnRetry` are `ResilienceEventHandler<TArgs>` delegates that return `ValueTask`.
+- Time-dependent strategies take `builder.TimeProvider`, so tests use `FakeTimeProvider`.
+- Packages: `Resilion` (core), `Resilion.Extensions` (DI, registry, reload, `IConfiguration` DTOs, `ILogger` telemetry bridge), `Resilion.Http` (`AddStandardResilienceHandler`, `AddStandardHedgingHandler` and `AddResilienceHandler` on `IHttpClientBuilder`), `Resilion.RateLimiting` and `Resilion.Chaos`.
+- Metrics go on the `"Resilion"` meter and spans on the `"Resilion"` `ActivitySource`. Per-pipeline enrichers, listeners and severity are set with `builder.TelemetryOptions`.
+
+## Docs
+
+- [README](https://raw.githubusercontent.com/FreakyAli/Resilion/master/README.md): overview, quick start, packages, synchronous-execution limits, benchmarks
+- [Installation](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/installation.md): packages, dependency graph, setup with and without DI
+- [Pipelines](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/pipelines.md): composing strategies, ordering rules, typed vs untyped, `AddPipeline`
+- [Cancellation](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/cancellation.md): how `CancellationToken` flows through each strategy
+- [Troubleshooting](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/troubleshooting.md): common problems and their fixes
+
+## Strategies
+
+- [Retry](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/retry.md): attempts, `RetryDelay`, jitter, `MaxDelay`, outcome-aware `DelayGenerator`
+- [Circuit breaker](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/circuit-breaker.md): failure-ratio breaking, manual control, `CircuitBreakerStateProvider`
+- [Timeout](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/timeout.md): cooperative cancellation, `TimeoutRejectedException`
+- [Fallback](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/fallback.md): substitute results, `FallbackAction<T>.From` and `FromAsync`
+- [Hedging](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/hedging.md): parallel, latency and sequential modes, `HedgingDelayGenerator`
+- [Rate limiting](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/rate-limiting.md): `System.Threading.RateLimiting` integration
+- [Chaos](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/chaos.md): fault, outcome, latency and behavior injection; keep it innermost and gate it with `EnabledGenerator`
+- [Custom strategies](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/custom-strategies.md): writing a `Strategy`/`Strategy<T>`, invoking user callbacks with `InvokeSync`
+
+## Integration
+
+- [HttpClient](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/http.md): standard handlers, `Retry-After`, request replay, synchronous `Send`, known limitations
+- [Configuration binding](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/configuration.md): bindable DTOs with `ToOptions()`
+- [Dynamic reload](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/dynamic-reload.md): `AddResiliencePipeline<TOptions>` with `IOptionsMonitor`, registry consistency
+- [Telemetry](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/telemetry.md): instruments, tags, spans, enrichment, listeners, severity, `AddLogging`
+- [Testing](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/testing.md): `Pipeline.Empty` as a stand-in, `FakeTimeProvider` on both paths, retry, circuit state, manual control, fallback and callbacks
+
+## Coming from Polly
+
+- [Migrating from Polly](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/migration-from-polly.md): concept-by-concept and code-by-code mapping from Polly v8
+- [Comparison with Polly](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/comparison-with-polly.md): where each library is stronger, and the roadmap
+
+## Optional
+
+- [Architecture](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/architecture.md): pre-composed chain, context pooling, sync vs async, thread safety
+- [Known tradeoffs](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/tradeoffs.md): accepted imperfections and why
+- [Future plans](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/future-plans.md): open items and retired history
+- [Claim verification](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/verification.md): commands that back the docs' factual claims
+- [Changelog](https://raw.githubusercontent.com/FreakyAli/Resilion/master/CHANGELOG.md): release history
+- [Public API (core)](https://raw.githubusercontent.com/FreakyAli/Resilion/master/src/Resilion/PublicAPI.Shipped.txt): every shipped public symbol in the core package

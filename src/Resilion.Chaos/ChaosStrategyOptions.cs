@@ -116,9 +116,9 @@ internal static class ChaosDecision
     }
 
     internal static void RecordInjection(string strategyName, ResilienceContext context)
-        => ResilionTelemetry.ChaosInjections.Add(
-            1,
-            new(ResilionTelemetry.PipelineNameTag, context.PipelineName),
-            new(ResilionTelemetry.OperationKeyTag, context.OperationKey),
+        => TelemetryEmitter.Emit(
+            ResilionTelemetry.ChaosInjections,
+            ResilienceEventSeverity.Information,
+            context,
             new(ResilionTelemetry.ChaosStrategyTag, strategyName));
 }

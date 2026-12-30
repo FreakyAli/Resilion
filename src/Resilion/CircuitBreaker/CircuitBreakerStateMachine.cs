@@ -193,6 +193,13 @@ internal sealed class CircuitBreakerStateMachine
         }
     }
 
+    private static ResilienceEventSeverity SeverityOf(CircuitState state) => state switch
+    {
+        CircuitState.Open or CircuitState.Isolated => ResilienceEventSeverity.Error,
+        CircuitState.HalfOpen => ResilienceEventSeverity.Warning,
+        _ => ResilienceEventSeverity.Information,
+    };
+
     private async ValueTask FireEventAsync(CircuitStateChangedEvent? evt)
     {
         if (evt is null)
@@ -201,7 +208,7 @@ internal sealed class CircuitBreakerStateMachine
         }
 
         var e = evt.Value;
-        ResilionTelemetry.CircuitBreakerStateChanges.Add(1, new(ResilionTelemetry.PipelineNameTag, e.Context.PipelineName), new(ResilionTelemetry.OperationKeyTag, e.Context.OperationKey));
+        TelemetryEmitter.Emit(ResilionTelemetry.CircuitBreakerStateChanges, SeverityOf(e.CurrentState), e.Context);
 
         switch (e.CurrentState)
         {
@@ -240,7 +247,7 @@ internal sealed class CircuitBreakerStateMachine
         }
 
         var e = evt.Value;
-        ResilionTelemetry.CircuitBreakerStateChanges.Add(1, new(ResilionTelemetry.PipelineNameTag, e.Context.PipelineName), new(ResilionTelemetry.OperationKeyTag, e.Context.OperationKey));
+        TelemetryEmitter.Emit(ResilionTelemetry.CircuitBreakerStateChanges, SeverityOf(e.CurrentState), e.Context);
 
         switch (e.CurrentState)
         {

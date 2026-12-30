@@ -34,7 +34,7 @@ internal sealed class FallbackStrategy<TResult> : Strategy<TResult>
             return outcome;
         }
 
-        ResilionTelemetry.FallbackActivations.Add(1, new(ResilionTelemetry.PipelineNameTag, context.PipelineName), new(ResilionTelemetry.OperationKeyTag, context.OperationKey));
+        TelemetryEmitter.Emit(ResilionTelemetry.FallbackActivations, ResilienceEventSeverity.Warning, context);
 
         var fallbackCtx = new FallbackContext<TResult>(outcome, context);
         var fallbackResult = await _options.FallbackAction.ExecuteAsync(fallbackCtx).ConfigureAwait(false);
@@ -64,7 +64,7 @@ internal sealed class FallbackStrategy<TResult> : Strategy<TResult>
             return outcome;
         }
 
-        ResilionTelemetry.FallbackActivations.Add(1, new(ResilionTelemetry.PipelineNameTag, context.PipelineName), new(ResilionTelemetry.OperationKeyTag, context.OperationKey));
+        TelemetryEmitter.Emit(ResilionTelemetry.FallbackActivations, ResilienceEventSeverity.Warning, context);
 
         var fallbackCtx = new FallbackContext<TResult>(outcome, context);
         var fallbackResult = _options.FallbackAction.Execute(fallbackCtx);

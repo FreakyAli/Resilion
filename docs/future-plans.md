@@ -35,8 +35,9 @@ entry without a row here — is a bug in this file; see CONTRIBUTING.md § Futur
 
 | # | Item | Priority | Type | Target | Effort | Status |
 |---|------|----------|------|--------|--------|--------|
-| 45 | Telemetry enrichment (MeteringEnricher, listeners) | P2 | Feature | unscheduled | Medium | Open |
 | 5 | CancellationTokenSource pooling for Timeout | P2 | Improvement | unscheduled | Medium | Open |
+| 74 | Per-endpoint hedging routing (Resilion.Http) | P2 | Feature | unscheduled | Medium | Open |
+| 75 | `IConfiguration` binding for standard HTTP handler options | P2 | Feature | unscheduled | Small–Medium | Open |
 | 47 | CI code coverage collection | P3 | Infrastructure | unscheduled | Medium | **Blocked** |
 
 ---
@@ -50,63 +51,6 @@ already claims untrue, or produces a silently wrong answer.
 ## P1 — Next (post-1.0)
 
 ## P2 — Backlog
-
-### 45. Telemetry Enrichment
-
-**Status:** Open
-**Type:** Feature
-**Target:** unscheduled
-**Depends on:** #56 (span coverage must be complete first)
-**Verified:** 2026-11-30 — `grep -n 'static readonly' src/Resilion/Telemetry/ResilionTelemetry.cs`
-→ `Meter`, `ActivitySource` and all seven counters are static; no per-pipeline hook exists.
-`grep -rn 'ResilionTelemetry\.[A-Za-z]*\.Add(' src --include='*.cs'` → **12 emit sites in 7 files**
-(retry 1, circuit breaker 2, timeout 2, fallback 2, hedging 2, rate limiter 2, chaos 1) — fewer
-than this entry once implied, since #27 merged the four retry loops into one.
-
-**Why**
-
-Polly supports `MeteringEnricher` (custom tags on all telemetry events), `TelemetryListeners` (raw
-event listeners), and `SeverityProvider` (adjust/suppress severity). Resilion's telemetry is static
-counters only.
-
-**Design**
-
-Enrichment needs per-pipeline state, but the `Meter` and `ActivitySource` are static. The channel
-already exists: **`ResilienceContext`**, which every execute entry point already stamps with
-`PipelineName`. Add `internal ResilionTelemetryOptions? Telemetry` to the context (cleared in
-`Reset()`), a `public ResilionTelemetryOptions? TelemetryOptions` on `PipelineBuilderBase`, and thread
-it through `Build()` into the `Pipeline` constructor — **including the two
-`Name is not null ? … : Pipeline.Empty` early-return branches**, which otherwise silently drop the
-options for empty pipelines.
-
-Then replace every `counter.Add(…)` with an `internal static TelemetryEmitter.Emit(instrument, in resilienceEvent, context)`
-that resolves severity, returns early on `None` (suppression), emits, and invokes listeners.
-
-**Preserving the zero-cost path is mandatory.** When `context.Telemetry` is null or carries no
-enrichers, `Emit` must use the existing two-tag `counter.Add(1, tag1, tag2)` overload —
-byte-for-byte the current behaviour. Only with enrichers present does it build a `TagList` (a struct
-with inline storage for 8 tags, so even the enriched path stays allocation-free for typical tag
-counts). [telemetry.md](telemetry.md)'s "zero-cost when unused" claim must remain true, and a
-benchmark should prove it.
-
-**The plumbing goes in core, not `Resilion.Extensions`** (an earlier draft of this entry said
-otherwise). The emit sites are in core and core cannot depend on Extensions. Extensions adds only the
-`ILogger` bridge, which means re-adding the `Microsoft.Extensions.Logging.Abstractions` reference
-to `Resilion.Extensions`. It was removed before 1.0 rather than shipped dead: it had no
-references in any source file, so it made consumers restore a package for nothing and implied a
-logging integration that did not exist.
-
-**Be honest about severity:** core has no logger, so severity is only meaningful for suppression via
-`None` and for user listeners. Say that rather than implying log-level integration.
-
-**Hard prerequisite:** ship #56 first. Enrichment layered on top of partial span coverage gives users
-enrichment that silently doesn't apply on typed pipelines — worse than no enrichment.
-
-**Effort:** Medium. Twelve emit sites in seven files, one new emitter, options plumbing through the
-builder and context, and the zero-cost benchmark. The context already carries per-execution
-library state the same way (`ChainTerminal`, #4), so the plumbing has a precedent.
-
----
 
 ### 5. CancellationTokenSource Pooling for Timeout
 
@@ -160,6 +104,76 @@ Note that #46 *adds* one small allocation to this path, so re-baseline before me
 cancellation.
 
 **Effort:** Medium.
+
+---
+
+### 74. Per-Endpoint Hedging Routing
+
+**Status:** Open
+**Type:** Feature
+**Target:** unscheduled
+**Verified:** 2026-12-30 — `grep -n 'HttpRequestMessageCloner.Clone' src/Resilion.Http/Internal/ResilienceHandler.cs`
+→ `:293`. Each attempt's clone is built with `new HttpRequestMessage(source.Method, source.RequestUri)`
+(`HttpRequestMessageCloner.cs:34`), so every hedged attempt goes to the same URI. `HttpStandardHedgingOptions`
+has no routing member. [http.md](http.md) § Known limitations says so.
+
+**Why**
+
+Polly's `AddStandardHedgingHandler` takes a routing strategy (ordered or weighted endpoint groups),
+so a hedge can go to a second region or replica. That is the main reason to hedge HTTP at all. Resilion
+hedges against the same endpoint only, which helps with a slow request but not with a slow host. Listed in
+[comparison-with-polly.md](comparison-with-polly.md) § Where Polly is better.
+
+**Design**
+
+- `BeginAttempt` already has the attempt index: `state.Tracker.BeginAttempt()` returns it, and the
+  return value is currently discarded. Hedging already requires `CloneRequest`, so every attempt's
+  message is a fresh clone that can be retargeted safely.
+- Add `Func<HttpRoutingArgs, Uri?>? RouteAttempt` to `HttpStandardHedgingOptions`, with the attempt
+  index and original request in the args. A null return keeps the original URI. A relative URI
+  resolves against the original request's base address.
+- Set `clone.RequestUri` in `BeginAttempt` when a router is configured. Never set it on
+  `ReuseRequest`, which sends the caller's own instance.
+- Ordered and weighted endpoint groups like Polly's can follow as helper factories on top of the
+  delegate. Ship the delegate first.
+
+**Effort:** Medium. One option, one change in `BeginAttempt`, tests for routing plus sync `Send` in
+sequential mode, and the docs.
+
+---
+
+### 75. `IConfiguration` Binding for the Standard HTTP Handlers' Options
+
+**Status:** Open
+**Type:** Feature
+**Target:** unscheduled
+**Verified:** 2026-12-30 — `grep -rn 'IConfiguration' src/Resilion.Http --include='*.cs'` → no hits.
+`HttpStandardResilienceOptions` and `HttpStandardHedgingOptions` hold strategy options records, which
+carry delegates and cannot be bound directly. `Resilion.Http` already references `Resilion.Extensions`,
+which has the five strategy DTOs in `Resilion.Extensions.Configuration`.
+
+**Why**
+
+Polly's standard handler options bind from `IConfiguration`. Resilion binds individual strategy
+options ([configuration.md](configuration.md)) but not the standard handlers' composite options,
+so an `appsettings.json`-driven HTTP client has to map each section by hand.
+
+**Design**
+
+- `HttpStandardResilienceConfiguration` and `HttpStandardHedgingConfiguration` in
+  `Resilion.Http.Configuration` are composed of the existing DTOs: `TotalRequestTimeout`, `Retry` or
+  `Hedging`, `CircuitBreaker` and `AttemptTimeout`.
+- Each gets an `ApplyTo(options)` method, not `ToOptions()`: it overwrites only the sections present
+  and keeps the rest of the options instance. `ToOptions<HttpResponseMessage>()` leaves `ShouldHandle`
+  null, and `HttpPipelineFactory` substitutes `HttpResiliencePredicates.IsTransient` for a null
+  predicate at build (`:299`), so the HTTP defaults survive. Check with a test that `Retry-After`
+  survives too.
+- `RequestReplay` binds as an enum. `RateLimiter` stays code-only, because its limiter is an object.
+- Overloads `AddStandardResilienceHandler(IConfigurationSection)` and
+  `AddStandardHedgingHandler(IConfigurationSection)`. Reloading on change is out of scope for the
+  first cut; the handler's pipeline is built once per client.
+
+**Effort:** Small to medium. Two DTOs, two overloads, binding tests.
 
 ---
 
@@ -237,43 +251,44 @@ Numbers that have left the active list. **Never reuse a number.**
 | 49 | Telemetry counters carry no dimensions/tags | Implemented — see CHANGELOG `[1.0.0-pre]`. Residual gap filed as #55. |
 | 50 | ActivitySource declared but never used | Partially implemented — untyped async+sync paths only, see CHANGELOG `[1.0.0-pre]`. Residual gap filed as #56. |
 | 51 | No public API surface tracking | Package wired up only; the files were not in analyzer format and nothing enforced the rules. See CHANGELOG `[1.0.0-pre]`. Actual enforcement filed as #57. |
-| 46 | Timeout cancellation TOCTOU race | Fixed — atomic first-cause recording. See CHANGELOG `[Unreleased]`. |
-| 52 | No SourceLink, symbol packages, or deterministic builds | Done — SourceLink, .snupkg and deterministic CI builds. See CHANGELOG `[Unreleased]`. |
+| 46 | Timeout cancellation TOCTOU race | Fixed — atomic first-cause recording. See CHANGELOG `[1.0.0]`. |
+| 52 | No SourceLink, symbol packages, or deterministic builds | Done — SourceLink, .snupkg and deterministic CI builds. See CHANGELOG `[1.0.0]`. |
 | 53 | No SECURITY.md | Done — `SECURITY.md` added. Requires Private Vulnerability Reporting to stay enabled. |
-| 55 | Hedging sync path never increments hedging.attempts | Fixed. See CHANGELOG `[Unreleased]`. |
+| 55 | Hedging sync path never increments hedging.attempts | Fixed. See CHANGELOG `[1.0.0]`. |
 | 56 | Typed strategies emit no ActivitySource spans | Fixed — spans extracted to `StrategyActivity` and applied to all entry points. |
 | 57 | PublicAPI files not in analyzer format; no CI enforcement | Fixed — files regenerated, RS0016/RS0017 are errors in CI. |
 | 58 | telemetry.md documents span tags that don't exist | Fixed — documented tag set now matches the code. |
-| 59 | Hedging drops PipelineName on per-attempt contexts | Fixed. See CHANGELOG `[Unreleased]`. |
+| 59 | Hedging drops PipelineName on per-attempt contexts | Fixed. See CHANGELOG `[1.0.0]`. |
 | 60 | Typed-strategy result mismatch silently skips the strategy | Fixed — now throws `InvalidOperationException`. |
-| 44 | `IConfiguration` binding for strategy options | Done — five bindable DTOs in `Resilion.Extensions.Configuration`. See CHANGELOG `[Unreleased]` and [configuration.md](configuration.md). |
-| 40 | `Resilion.Chaos` — chaos engineering | Done — fault, outcome, latency and behavior injection, plus a not-innermost ordering warning. See CHANGELOG `[Unreleased]` and [chaos.md](chaos.md). |
-| 62 | Event handler properties reject a bare lambda | Fixed — `ResilienceEventHandler<TArgs>` is now a delegate returning `ValueTask`, so lambdas and method groups convert. See CHANGELOG `[Unreleased]`. |
+| 44 | `IConfiguration` binding for strategy options | Done — five bindable DTOs in `Resilion.Extensions.Configuration`. See CHANGELOG `[1.0.0]` and [configuration.md](configuration.md). |
+| 40 | `Resilion.Chaos` — chaos engineering | Done — fault, outcome, latency and behavior injection, plus a not-innermost ordering warning. See CHANGELOG `[1.0.0]` and [chaos.md](chaos.md). |
+| 62 | Event handler properties reject a bare lambda | Fixed — `ResilienceEventHandler<TArgs>` is now a delegate returning `ValueTask`, so lambdas and method groups convert. See CHANGELOG `[1.0.0]`. |
 | 30 | FallbackAction/ResilienceEventHandler `Task.Run` missing token | Half closed by #62, which removed the `ResilienceEventHandler` call site entirely. Remainder filed as #70. |
 | 61 | README's synchronous-execution claims are broader than the truth | Fixed — claim scoped, four exceptions documented. |
-| 39 | Resilion.Http — HttpClient integration | Implemented. See CHANGELOG `[Unreleased]`. Residual gaps filed as #63–#66. |
-| 10 | Resilion.Testing package | Deferred; the two core gaps behind it (`CircuitBreakerStateProvider`, public `Pipeline.Name`) shipped instead. See CHANGELOG `[Unreleased]`. |
-| 12 | Hedging: HedgingDelayGenerator | Implemented. See CHANGELOG `[Unreleased]`. |
-| 41 | Pipeline dynamic reload via IOptionsMonitor | Implemented. See CHANGELOG `[Unreleased]`. |
+| 39 | Resilion.Http — HttpClient integration | Implemented. See CHANGELOG `[1.0.0]`. Residual gaps filed as #63–#66. |
+| 10 | Resilion.Testing package | Deferred; the two core gaps behind it (`CircuitBreakerStateProvider`, public `Pipeline.Name`) shipped instead. See CHANGELOG `[1.0.0]`. |
+| 12 | Hedging: HedgingDelayGenerator | Implemented. See CHANGELOG `[1.0.0]`. |
+| 41 | Pipeline dynamic reload via IOptionsMonitor | Implemented. See CHANGELOG `[1.0.0]`. |
 | 42 | Keyed services support | Implemented — always on, with idempotent `Pipeline.Dispose` as its prerequisite. |
-| 43 | PredicateBuilder<T> fluent API | Implemented — generic and non-generic. See CHANGELOG `[Unreleased]`. |
-| 70 | FallbackAction `Task.Run` missing CancellationToken | Fixed differently — async fallback factories and event handlers now share one internal `SyncOverAsync` helper, so the sync path runs the factory inline with the `SynchronizationContext` cleared instead of always hopping to the pool. The token is deliberately not passed on the remaining non-default-`TaskScheduler` branch: the async path never checks it either. See CHANGELOG `[Unreleased]`. |
-| 27 | Retry typed/untyped strategy duplication (4 loops) | Fixed — one internal `RetryLoop` (async + sync), parameterized by a struct `IRetryPolicy<TResult>` so the JIT specializes it and nothing new is allocated. Benchmarked before/after in `benchmarks/results/README.md` § Retry loops: allocations identical; up to +8 ns on a happy path and roughly +15 ns per retry. See CHANGELOG `[Unreleased]`. |
-| 63 | Outcome-aware retry delay (blocks Retry-After) | Implemented as `DelayGenerator` on both retry options, not as an outcome on `RetryDelay.Custom`'s context: `RetryDelay` is non-generic and shared by typed and untyped options, so a typed variant could only be checked at run time. `Resilion.Http` honours `Retry-After` by default via `HttpRetryAfter`. See CHANGELOG `[Unreleased]`. |
-| 65 | Registry factory with IServiceProvider | Implemented — two `RegisterPipeline` overloads taking `Action<…, IServiceProvider>`, throwing at registration on a provider-less registry. Doing it deleted `Resilion.Http`'s `RootProviderAccessor`, which the entry called "deterministic" — it was not: resolving a pipeline before any client existed threw (and #67 then cached that), and the accessor was shared across containers built from one collection. See CHANGELOG `[Unreleased]`. |
-| 67 | Registry caches a failed pipeline build until invalidated | Fixed with the entry's option (1) plus backoff, but keeping the entry rather than removing it: the failure is stored in it and rethrown for one second, then the factory re-runs. Keeping the entry is what makes the window work and keeps `InvalidatePipeline` returning `true` for a remembered failure. See CHANGELOG `[Unreleased]` and [dynamic-reload.md](dynamic-reload.md#consistency). |
-| 68 | Chaos strategy options not bindable from IConfiguration | Implemented — four DTOs in `Resilion.Chaos.Configuration` (not `Resilion.Extensions`, which does not reference chaos). `Enabled` deliberately not bindable; `InjectionRate: 0` is the off-switch. The entry's claim that only the behaviour options "cannot be usefully bound" was wrong — fault and outcome need their payload in code too — so all four got a DTO for the rate. See CHANGELOG `[Unreleased]` and [chaos.md](chaos.md#injection-rates-from-configuration). |
-| 66 | Synchronous ExecuteOutcome | Implemented — `ExecuteOutcome` on `Pipeline` and `Pipeline<T>`, and with it synchronous `HttpClient.Send` in `Resilion.Http`. The standard hedging handler refuses `Send` outside sequential mode rather than degrading. See CHANGELOG `[Unreleased]`. |
-| 69 | No chaos injection on the standard HTTP handler | Done with option (3): `AddStandardResilienceStrategies` / `AddStandardHedgingStrategies` on `PipelineBuilder<HttpResponseMessage>`, and the standard handlers now call them, so there is one implementation. No `Resilion.Chaos` dependency. Residual difference (late disposal on `AddResilienceHandler`) filed as #73. See CHANGELOG `[Unreleased]`. |
+| 43 | PredicateBuilder<T> fluent API | Implemented — generic and non-generic. See CHANGELOG `[1.0.0]`. |
+| 70 | FallbackAction `Task.Run` missing CancellationToken | Fixed differently — async fallback factories and event handlers now share one internal `SyncOverAsync` helper, so the sync path runs the factory inline with the `SynchronizationContext` cleared instead of always hopping to the pool. The token is deliberately not passed on the remaining non-default-`TaskScheduler` branch: the async path never checks it either. See CHANGELOG `[1.0.1]`. |
+| 27 | Retry typed/untyped strategy duplication (4 loops) | Fixed — one internal `RetryLoop` (async + sync), parameterized by a struct `IRetryPolicy<TResult>` so the JIT specializes it and nothing new is allocated. Benchmarked before/after in `benchmarks/results/README.md` § Retry loops: allocations identical; up to +8 ns on a happy path and roughly +15 ns per retry. See CHANGELOG `[1.0.1]`. |
+| 63 | Outcome-aware retry delay (blocks Retry-After) | Implemented as `DelayGenerator` on both retry options, not as an outcome on `RetryDelay.Custom`'s context: `RetryDelay` is non-generic and shared by typed and untyped options, so a typed variant could only be checked at run time. `Resilion.Http` honours `Retry-After` by default via `HttpRetryAfter`. See CHANGELOG `[1.0.1]`. |
+| 65 | Registry factory with IServiceProvider | Implemented — two `RegisterPipeline` overloads taking `Action<…, IServiceProvider>`, throwing at registration on a provider-less registry. Doing it deleted `Resilion.Http`'s `RootProviderAccessor`, which the entry called "deterministic" — it was not: resolving a pipeline before any client existed threw (and #67 then cached that), and the accessor was shared across containers built from one collection. See CHANGELOG `[1.0.1]`. |
+| 67 | Registry caches a failed pipeline build until invalidated | Fixed with the entry's option (1) plus backoff, but keeping the entry rather than removing it: the failure is stored in it and rethrown for one second, then the factory re-runs. Keeping the entry is what makes the window work and keeps `InvalidatePipeline` returning `true` for a remembered failure. See CHANGELOG `[1.0.1]` and [dynamic-reload.md](dynamic-reload.md#consistency). |
+| 68 | Chaos strategy options not bindable from IConfiguration | Implemented — four DTOs in `Resilion.Chaos.Configuration` (not `Resilion.Extensions`, which does not reference chaos). `Enabled` deliberately not bindable; `InjectionRate: 0` is the off-switch. The entry's claim that only the behaviour options "cannot be usefully bound" was wrong — fault and outcome need their payload in code too — so all four got a DTO for the rate. See CHANGELOG `[1.0.1]` and [chaos.md](chaos.md#injection-rates-from-configuration). |
+| 66 | Synchronous ExecuteOutcome | Implemented — `ExecuteOutcome` on `Pipeline` and `Pipeline<T>`, and with it synchronous `HttpClient.Send` in `Resilion.Http`. The standard hedging handler refuses `Send` outside sequential mode rather than degrading. See CHANGELOG `[1.0.1]`. |
+| 69 | No chaos injection on the standard HTTP handler | Done with option (3): `AddStandardResilienceStrategies` / `AddStandardHedgingStrategies` on `PipelineBuilder<HttpResponseMessage>`, and the standard handlers now call them, so there is one implementation. No `Resilion.Chaos` dependency. Residual difference (late disposal on `AddResilienceHandler`) filed as #73. See CHANGELOG `[1.0.1]`. |
 | 71 | `AddResiliencePipeline<TOptions>` emits IL2091 under Native AOT | Fixed in 1.0.0 (`e486310`) — `DynamicallyAccessedMembers` on both configurators and the four public overloads. Re-verified 2026-11-30: AOT publish of the samples emits no IL warnings. See CHANGELOG `[1.0.0]`. |
-| 4 | Per-call delegate allocation in pipeline chain | Fixed, chosen deliberately after the decision benchmark showed Resilion already allocating less than Polly under latency (2 of 3 triggers fired against the bare baseline). The chain is pre-composed: components cache their "next" delegate and read the terminal from an internal context slot, written only by entry points. Custom strategies, `AddPipeline` segments and same-context nested executions keep the closure path. Measured: HTTP handler 2,240 to 1,832 B/call, typed retry 192 to 96 B; one regression, an untyped four-strategy pipeline ~4% slower, recorded in benchmarks/results. See CHANGELOG `[Unreleased]` and [tradeoffs.md](tradeoffs.md). |
-| 9 | Synchronous delays bypass TimeProvider (untestable) | Fixed — one internal `SyncDelay.Wait`: the system clock keeps the allocation-free `WaitHandle` path, any other provider gets a timer created from it and a `ManualResetEventSlim`. Retry and chaos latency both use it. See CHANGELOG `[Unreleased]`. |
+| 4 | Per-call delegate allocation in pipeline chain | Fixed, chosen deliberately after the decision benchmark showed Resilion already allocating less than Polly under latency (2 of 3 triggers fired against the bare baseline). The chain is pre-composed: components cache their "next" delegate and read the terminal from an internal context slot, written only by entry points. Custom strategies, `AddPipeline` segments and same-context nested executions keep the closure path. Measured: HTTP handler 2,240 to 1,832 B/call, typed retry 192 to 96 B; one regression, an untyped four-strategy pipeline ~4% slower, recorded in benchmarks/results. See CHANGELOG `[1.0.1]` and [tradeoffs.md](tradeoffs.md). |
+| 9 | Synchronous delays bypass TimeProvider (untestable) | Fixed — one internal `SyncDelay.Wait`: the system clock keeps the allocation-free `WaitHandle` path, any other provider gets a timer created from it and a `ManualResetEventSlim`. Retry and chaos latency both use it. See CHANGELOG `[1.0.1]`. |
 | 54 | Evaluate multi-targeting net9.0 for System.Threading.Lock | **Evaluated and rejected.** Failed its pre-agreed gate on both counts: no contended win (+2% slower at 16 threads, a within-noise 2% faster at 64, against a required >= 5%), and 3% slower at 4 threads with non-overlapping intervals, a veto on its own. Its only win is uncontended (12% at 1 thread). Numbers: [benchmarks/results/README.md](../benchmarks/results/README.md#lock-primitive-future-plans-54--rejected). |
 | 11 | Hedging: O(N²) WhenAny continuation registration | **Closed with #54.** `Task.WhenEach` is net9.0-only, #54 rejected net9.0 multi-targeting, and the entry had already ruled out a hand-rolled net8 equivalent as more allocation at the N hedging runs at. N is a small user-chosen constant; the bounded cost stands. |
 | 48 | Benchmark CI on PRs | Done — `.github/workflows/benchmarks.yml`: base and head benchmarked back to back on one runner, flagged by the entry's thresholds, manual dispatch + nightly, job summary only, never fails the build. Comparison verified locally against real BenchmarkDotNet JSON; the `pull_request` trigger and sticky comment wait until it has run stably. |
-| 73 | AddResilienceHandler disposes discarded responses late | Fixed with option (2), as public API: `Pipeline.MayRunAttemptsConcurrently`, declared per built-in strategy and conservative for custom ones. `Resilion.Http` asks the built pipeline instead of assuming per handler kind. See CHANGELOG `[Unreleased]`. |
-| 64 | Synchronous handler invocation is internal | Done — `ResilienceEventHandlerExtensions` and `InvokeSync` made public, with a null check, and documented in [custom-strategies.md](custom-strategies.md#invoking-a-users-callback). See CHANGELOG `[Unreleased]`. |
-| 72 | FallbackAction rejects a bare lambda (CS1660) | Fixed with the entry's option (1): `FallbackAction<T>.From` and `FromAsync`, separate names so `async` lambdas are never ambiguous. Additive; option (2), making it a delegate, stays a 2.0 question. See CHANGELOG `[Unreleased]`. |
+| 73 | AddResilienceHandler disposes discarded responses late | Fixed with option (2), as public API: `Pipeline.MayRunAttemptsConcurrently`, declared per built-in strategy and conservative for custom ones. `Resilion.Http` asks the built pipeline instead of assuming per handler kind. See CHANGELOG `[1.0.1]`. |
+| 64 | Synchronous handler invocation is internal | Done — `ResilienceEventHandlerExtensions` and `InvokeSync` made public, with a null check, and documented in [custom-strategies.md](custom-strategies.md#invoking-a-users-callback). See CHANGELOG `[1.0.1]`. |
+| 72 | FallbackAction rejects a bare lambda (CS1660) | Fixed with the entry's option (1): `FallbackAction<T>.From` and `FromAsync`, separate names so `async` lambdas are never ambiguous. Additive; option (2), making it a delegate, stays a 2.0 question. See CHANGELOG `[1.0.1]`. |
+| 45 | Telemetry enrichment (MeteringEnricher, listeners) | Implemented — `PipelineBuilderBase.TelemetryOptions` with enrichers, listeners and a severity provider, plumbed through the context as the entry designed. No-options path unchanged: identical bytes/op on `RetryLoopBenchmarks`. Event names are copied into `ResilienceTelemetryEvent`, so a stored event stays valid after its pooled context is reused. `ILogger` bridge in `Resilion.Extensions`. See CHANGELOG `[Unreleased]` and [telemetry.md](telemetry.md#enrichment-listeners-and-severity). |
 
 ---
 
