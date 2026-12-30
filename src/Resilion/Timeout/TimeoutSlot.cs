@@ -92,15 +92,27 @@ internal sealed class TimeoutSlot : IDisposable
 
     internal void Arm(TimeSpan timeout)
     {
+        MarkArmed(timeout);
+        StartTimer();
+    }
+
+    /// <summary>
+    /// Starts an execution without starting its timer, so the caller's cancellation can be
+    /// registered first: a caller token that is already cancelled then wins even against a
+    /// timeout short enough to fire before the registration would have run.
+    /// </summary>
+    internal void MarkArmed(TimeSpan timeout)
+    {
         lock (_gate)
         {
             _timeout = timeout;
             _armedAt = _timeProvider.GetTimestamp();
             Volatile.Write(ref _state, Armed);
         }
-
-        _timer.Change(timeout, System.Threading.Timeout.InfiniteTimeSpan);
     }
+
+    /// <summary>Starts the timer for the timeout given to <see cref="MarkArmed"/>.</summary>
+    internal void StartTimer() => _timer.Change(_timeout, System.Threading.Timeout.InfiniteTimeSpan);
 
     /// <summary>The caller's token was cancelled.</summary>
     internal void CancelByUser()

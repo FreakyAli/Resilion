@@ -201,9 +201,10 @@ grep -rn 'System.Threading.Lock\|NET9_0_OR_GREATER' src/ --include='*.cs' | grep
 # without re-reading #54's numbers in benchmarks/results/README.md.
 
 # Coverage tooling  (retired #47)
-grep -n 'coverlet\|CodeCoverage\|TestingPlatformDotnetTestSupport' tests/Directory.Build.props
-# Expected 2026-12-30: TestingPlatformDotnetTestSupport and Microsoft.Testing.Extensions.CodeCoverage
-# 17.14.2 (the MTP 1.x line), no coverlet. CI's coverage job is in .github/workflows/test.yml.
+grep -n 'PackageReference.*\(coverlet\|CodeCoverage\)\|TestingPlatformDotnetTestSupport' tests/Directory.Build.props
+# Expected 2026-12-31: TestingPlatformDotnetTestSupport and the Microsoft.Testing.Extensions.CodeCoverage
+# 17.14.2 package (the MTP 1.x line), and no coverlet package. A comment mentioning coverlet does
+# not match. CI's coverage job is in .github/workflows/test.yml.
 python3 -c "import xml.dom.minidom as m; m.parse('tests/Directory.Build.props')"
 # Expected: no output. A "--" inside an XML comment makes MSBuild drop the file without a parse
 # error, and every test project then fails restore with an empty TargetFramework (retired #47).

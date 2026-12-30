@@ -47,12 +47,13 @@ internal sealed class TimeoutStrategy : Strategy
 
         var previousToken = context.CancellationToken;
         var slot = _pool.Rent();
-        slot.Arm(timeout);
+        slot.MarkArmed(timeout);
 
         // Only pay for the registration when the caller's token can actually be cancelled. For a
         // default CancellationToken — the common case — nothing but the timer can cancel the
-        // slot's token, so the cause is unambiguous without it. Registered after arming, so an
-        // already-cancelled caller token is recorded as the caller's cancellation at once.
+        // slot's token, so the cause is unambiguous without it. Registered after arming and
+        // before the timer starts, so an already-cancelled caller token is recorded as the
+        // caller's cancellation at once, however short the timeout.
         CancellationTokenRegistration userRegistration = default;
         if (previousToken.CanBeCanceled)
         {
@@ -61,6 +62,8 @@ internal sealed class TimeoutStrategy : Strategy
                 slot,
                 useSynchronizationContext: false);
         }
+
+        slot.StartTimer();
 
         try
         {
@@ -123,12 +126,13 @@ internal sealed class TimeoutStrategy : Strategy
 
         var previousToken = context.CancellationToken;
         var slot = _pool.Rent();
-        slot.Arm(timeout);
+        slot.MarkArmed(timeout);
 
         // Only pay for the registration when the caller's token can actually be cancelled. For a
         // default CancellationToken — the common case — nothing but the timer can cancel the
-        // slot's token, so the cause is unambiguous without it. Registered after arming, so an
-        // already-cancelled caller token is recorded as the caller's cancellation at once.
+        // slot's token, so the cause is unambiguous without it. Registered after arming and
+        // before the timer starts, so an already-cancelled caller token is recorded as the
+        // caller's cancellation at once, however short the timeout.
         CancellationTokenRegistration userRegistration = default;
         if (previousToken.CanBeCanceled)
         {
@@ -137,6 +141,8 @@ internal sealed class TimeoutStrategy : Strategy
                 slot,
                 useSynchronizationContext: false);
         }
+
+        slot.StartTimer();
 
         try
         {

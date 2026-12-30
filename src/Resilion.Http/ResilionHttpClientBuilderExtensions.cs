@@ -258,21 +258,13 @@ public static class ResilionHttpClientBuilderExtensions
         Register(builder, pipelineKey, (b, sp) => HttpPipelineFactory.ConfigureHedging(b, configure, sp));
 
         // Hedged attempts can overlap, so cloning is mandatory. Eager disposal is decided by the
-        // built pipeline: only sequential hedging gets it.
-        // Whether HttpClient.Send is honoured depends on the hedging mode, which, like the
-        // standard handler's RequestReplay, is only known by building the options.
+        // built pipeline: only sequential hedging gets it. So is whether HttpClient.Send is
+        // honoured: asked of the pipeline the handler runs, rather than of options built a second
+        // time, which a configuration section could have changed in between.
         return AddHandler(
             builder, pipelineKey,
             _ => HttpRequestReplay.CloneRequest,
-            sp =>
-            {
-                var probe = new HttpStandardHedgingOptions
-                {
-                    TimeProvider = sp.GetService<TimeProvider>() ?? TimeProvider.System,
-                };
-                configure?.Invoke(probe, sp);
-                return HttpPipelineFactory.SyncSendRefusal(probe);
-            });
+            refuseSyncSendWhenConcurrent: true);
     }
 
     /// <summary>
@@ -405,15 +397,16 @@ public static class ResilionHttpClientBuilderExtensions
     /// <param name="builder">The HTTP client builder.</param>
     /// <param name="pipelineKey">The registry key of the handler's pipeline.</param>
     /// <param name="resolveReplay">Works out the request-replay mode from the root provider.</param>
-    /// <param name="resolveSyncSendRefusal">
-    /// Works out why <c>HttpClient.Send</c> must be refused, or <see langword="null"/> when it is
-    /// always supported. Evaluated on the first synchronous send only, once per root provider.
+    /// <param name="refuseSyncSendWhenConcurrent">
+    /// Refuse <c>HttpClient.Send</c> when the pipeline may run attempts concurrently. In the
+    /// standard hedging pipeline only hedging can, and only in the modes that cannot run
+    /// synchronously.
     /// </param>
     private static IHttpClientBuilder AddHandler(
         IHttpClientBuilder builder,
         string pipelineKey,
         Func<IServiceProvider, HttpRequestReplay> resolveReplay,
-        Func<IServiceProvider, string?>? resolveSyncSendRefusal = null)
+        bool refuseSyncSendWhenConcurrent = false)
     {
         // Resolved once per root provider, not per handler rotation. Working out the replay mode
         // means running the caller's configure delegate again, and IHttpClientFactory rebuilds the
@@ -424,19 +417,10 @@ public static class ResilionHttpClientBuilderExtensions
         // first resolutions on the same provider agree on one value.
         var replayCache = new ConditionalWeakTable<IServiceProvider, Lazy<HttpRequestReplay>>();
 
-        // Same caching, for the same reason, but the Lazy is handed to the handler unevaluated:
-        // most clients never call Send, and they should not run the caller's delegate again
-        // to answer a question nobody asked.
-        var syncSendCache = resolveSyncSendRefusal is null
-            ? null
-            : new ConditionalWeakTable<IServiceProvider, Lazy<string?>>();
-
         builder.AddHttpMessageHandler(sp =>
         {
             var root = sp.GetRequiredService<HttpResilienceRootProvider>().Services;
             var replay = replayCache.GetValue(root, r => new Lazy<HttpRequestReplay>(() => resolveReplay(r)));
-            var syncSendRefusal = syncSendCache?.GetValue(
-                root, r => new Lazy<string?>(() => resolveSyncSendRefusal!(r)));
 
             var pipeline = sp.GetRequiredService<IPipelineProvider<string>>()
                 .GetPipeline<HttpResponseMessage>(pipelineKey);
@@ -444,6 +428,10 @@ public static class ResilionHttpClientBuilderExtensions
             // Asked of the built pipeline rather than assumed per handler kind, so a pipeline from
             // AddResilienceHandler, or a sequential hedging pipeline, disposes a discarded response
             // as soon as the next attempt starts whenever its attempts provably cannot overlap.
+            var syncSendRefusal = refuseSyncSendWhenConcurrent && pipeline.MayRunAttemptsConcurrently
+                ? HttpPipelineFactory.ConcurrentHedgingSyncSendRefusal
+                : null;
+
             return new ResilienceHandler(
                 pipeline, replay.Value, sequentialAttempts: !pipeline.MayRunAttemptsConcurrently, syncSendRefusal);
         });

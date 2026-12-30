@@ -191,16 +191,66 @@ public class TimeoutSlotTests
 
         // Rented synchronously on the same thread, so it reuses that slot. Its cancellation runs on
         // the timer, and an unsafe registration sees whatever context the timer runs in.
-        string? observed = "unset";
+        // The pipeline can finish before the observer runs, so wait for the value it records.
+        var observed = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var task = pipeline.ExecuteAsync(async ct =>
         {
-            ct.UnsafeRegister(_ => observed = local.Value, null);
+            ct.UnsafeRegister(_ => observed.TrySetResult(local.Value), null);
             await Task.Delay(System.Threading.Timeout.Infinite, ct);
             return 1;
         });
 
         await Assert.ThrowsAsync<TimeoutRejectedException>(() => task.AsTask());
-        Assert.Null(observed);
+        Assert.Null(await observed.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Fact]
+    public async Task AlreadyCancelledCallerToken_WinsOverATimeoutThatFiresAtOnce()
+    {
+        // A timer that fires the moment it is started: had it started before the caller's
+        // cancellation was registered, the timeout would have been recorded as the cause.
+        var pipeline = Pipeline.Create(b =>
+        {
+            b.TimeProvider = new ImmediateTimerProvider();
+            b.AddTimeout(Timeout);
+        });
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => pipeline.ExecuteAsync(static ct =>
+        {
+            ct.ThrowIfCancellationRequested();
+            return new ValueTask<int>(1);
+        }, cts.Token).AsTask());
+
+        Assert.IsType<OperationCanceledException>(ex);
+    }
+
+    /// <summary>A provider whose timers fire as soon as they are started.</summary>
+    private sealed class ImmediateTimerProvider : TimeProvider
+    {
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+            => new ImmediateTimer(callback, state);
+
+        private sealed class ImmediateTimer(TimerCallback callback, object? state) : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                if (dueTime != global::System.Threading.Timeout.InfiniteTimeSpan)
+                {
+                    callback(state);
+                }
+
+                return true;
+            }
+
+            public void Dispose()
+            {
+            }
+
+            public ValueTask DisposeAsync() => default;
+        }
     }
 
     /// <summary>A provider whose timers fire only when told to, and whose clock is the real one.</summary>
@@ -255,8 +305,8 @@ public class TimeoutSlotTests
         {
             for (var i = 0; i < 5_000; i++)
             {
-                await pipeline.ExecuteAsync(static ct => new ValueTask<int>(ct.IsCancellationRequested ? -1 : 1));
-                pipeline.Execute(static ct => ct.IsCancellationRequested ? -1 : 1);
+                Assert.Equal(1, await pipeline.ExecuteAsync(static ct => new ValueTask<int>(ct.IsCancellationRequested ? -1 : 1)));
+                Assert.Equal(1, pipeline.Execute(static ct => ct.IsCancellationRequested ? -1 : 1));
             }
         }));
 

@@ -14,9 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (raw `ResilienceTelemetryEvent`s) and a `SeverityProvider`. Each event has a default
   `ResilienceEventSeverity`, and returning `None` suppresses it: no metric is recorded and no
   listener runs. The options are snapshotted at build and apply on the sync and async paths,
-  including hedged attempts. A pipeline composed with `AddPipeline` keeps its own options, and one
-  run on a caller's context inside another pipeline restores the outer pipeline's name and options
-  when it returns. A pipeline built without them emits exactly as before, with the
+  including hedged attempts. A pipeline composed with `AddPipeline` keeps its own options; one built
+  without options reports with the outer pipeline's, so an outer `SeverityProvider` can suppress
+  its events too. One run on a caller's context inside another pipeline restores the outer
+  pipeline's name and options when it returns. A pipeline built without them emits exactly as before, with the
   same bytes/op on `RetryLoopBenchmarks`
 - **`ResilionTelemetryOptions.AddLogging(ILogger)` in `Resilion.Extensions`** logs each event at
   the level matching its severity. `Resilion.Extensions` references

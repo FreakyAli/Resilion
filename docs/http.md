@@ -187,14 +187,14 @@ By default every attempt targets the original URI. `RouteAttempt` chooses a URI 
 hedge can go to another replica or region:
 
 ```csharp
-var replicas = new[] { new Uri("https://eu.api.test/"), new Uri("https://us.api.test/") };
+var replicas = new[] { "eu.api.test", "us.api.test" };
 
 services.AddHttpClient("api").AddStandardHedgingHandler(o =>
 {
     o.Hedging = o.Hedging with { MaxHedgedAttempts = 3 };
     o.RouteAttempt = args => args.AttemptNumber == 0
         ? null
-        : new Uri(replicas[args.AttemptNumber - 1], args.Request.RequestUri!.PathAndQuery);
+        : new UriBuilder(args.Request.RequestUri!) { Host = replicas[args.AttemptNumber - 1] }.Uri;
 });
 ```
 
@@ -203,6 +203,9 @@ services.AddHttpClient("api").AddStandardHedgingHandler(o =>
   continues the count.
 - **Return `null`** to keep the original URI, an absolute URI to go elsewhere, or a relative one to
   resolve against the original.
+- **Replace the host rather than combining URIs.** `new Uri(replica, request.PathAndQuery)` is not
+  safe: a path that starts with `//` is read as a new host, so the request could choose where it
+  goes. `UriBuilder` keeps the path and query and sets only the host.
 - **Only the attempt's clone changes.** The caller's request keeps its URI, and the response's
   `RequestMessage` is the caller's request as usual. Headers are copied as they are, including an
   explicit `Host` header.

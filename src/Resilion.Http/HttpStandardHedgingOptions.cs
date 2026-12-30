@@ -75,8 +75,10 @@ public sealed class HttpStandardHedgingOptions
     /// <code>
     /// o.RouteAttempt = args => args.AttemptNumber == 0
     ///     ? null
-    ///     : new Uri(fallbackHost, args.Request.RequestUri!.PathAndQuery);
+    ///     : new UriBuilder(args.Request.RequestUri!) { Host = fallbackHost }.Uri;
     /// </code>
+    /// Set the host as above rather than combining a base URI with the request's path: a path
+    /// starting with <c>//</c> is read as a new host.
     /// <para>
     /// The number counts every attempt the handler sends for one call, so a retry composed around
     /// the hedging strategies continues the count rather than restarting it. Only the cloned

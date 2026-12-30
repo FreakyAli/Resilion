@@ -18,7 +18,7 @@ internal sealed class ResilienceHandler : DelegatingHandler
     private readonly Pipeline<HttpResponseMessage> _pipeline;
     private readonly HttpRequestReplay _replay;
     private readonly bool _sequentialAttempts;
-    private readonly Lazy<string?>? _syncSendRefusal;
+    private readonly string? _syncSendRefusal;
 
     /// <param name="pipeline">The pipeline to execute each request through.</param>
     /// <param name="replay">Whether each attempt sends the original request or a clone.</param>
@@ -27,15 +27,14 @@ internal sealed class ResilienceHandler : DelegatingHandler
     /// disposed as soon as the next attempt begins rather than at the end of the pipeline.
     /// </param>
     /// <param name="syncSendRefusal">
-    /// Resolves, on the first synchronous send, why this handler's pipeline cannot honour
-    /// <c>HttpClient.Send</c>; <see langword="null"/> or a <see langword="null"/> value when it
-    /// can. Lazy so that the — typically async-only — majority never pays to work it out.
+    /// Why this handler's pipeline cannot honour <c>HttpClient.Send</c>, or
+    /// <see langword="null"/> when it can.
     /// </param>
     internal ResilienceHandler(
         Pipeline<HttpResponseMessage> pipeline,
         HttpRequestReplay replay,
         bool sequentialAttempts,
-        Lazy<string?>? syncSendRefusal = null)
+        string? syncSendRefusal = null)
     {
         _pipeline = pipeline;
         _replay = replay;
@@ -98,7 +97,7 @@ internal sealed class ResilienceHandler : DelegatingHandler
     /// <para>
     /// Throws <see cref="NotSupportedException"/>, before anything is sent, when the pipeline
     /// cannot run synchronously without changing what it does — the standard hedging handler in
-    /// parallel or latency mode. See <c>HttpPipelineFactory.SyncSendRefusal</c>.
+    /// parallel or latency mode. See <c>HttpPipelineFactory.ConcurrentHedgingSyncSendRefusal</c>.
     /// </para>
     /// </remarks>
     protected override HttpResponseMessage Send(
@@ -107,7 +106,7 @@ internal sealed class ResilienceHandler : DelegatingHandler
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        if (_syncSendRefusal?.Value is { } refusal)
+        if (_syncSendRefusal is { } refusal)
         {
             throw new NotSupportedException(refusal);
         }
