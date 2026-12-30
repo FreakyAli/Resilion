@@ -152,6 +152,12 @@ old allocation, never a wrong answer.
 
 `ResilionTelemetry` creates `Meter` and `Counter<T>` instruments using BCL `System.Diagnostics.Metrics`. When no `MeterListener`, `dotnet-counters`, or OpenTelemetry SDK is attached, counter operations are no-ops at the runtime level.
 
+Every strategy records through one internal `TelemetryEmitter`. A pipeline built with
+`TelemetryOptions` stores a frozen copy of them on each execution's context, next to the pipeline
+name, and hedging copies it onto each attempt's context. Without options the emitter makes the
+same two-tag `Counter.Add` as before; with them it builds a `TagList`, runs the severity provider
+and enrichers, and then calls the listeners. See [telemetry.md](telemetry.md#enrichment-listeners-and-severity).
+
 ## Thread safety
 
 - **Pipeline** — immutable after construction, safe to share across threads

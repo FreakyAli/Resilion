@@ -23,31 +23,38 @@ pass, because several of these claims had drifted.
 ```bash
 # Does the sync hedging path increment the counter?  (future-plans #55)
 grep -n 'HedgingAttempts' src/Resilion/Hedging/HedgingStrategy.cs
-# Expected: two hits — the async launch loop and the sync loop. (was: one, line 92 only, so the
-# sync path reported zero for every sequential sync hedge.)
+# Expected: two hits, both TelemetryEmitter.Emit — the async launch loop and the sync loop. (was:
+# one, so the sync path reported zero for every sequential sync hedge.)
 
 # Which execution entry points start a span?  (future-plans #56)
 grep -rn 'StartActivity' src/ --include='*.cs' | grep -v '/obj/'
-# Expected: 16 hits across 7 files, all via StrategyActivity.Start. (was: 10 across 5 — typed
-# retry, typed circuit breaker and sync hedging emitted no spans at all.)
+# Expected: one hit, in Telemetry/StrategyActivity.cs — every span starts there.
+grep -rn 'StrategyActivity.Start(' src/ --include='*.cs' | grep -v '/obj/' | grep -v 'Telemetry/StrategyActivity.cs'
+# Expected 2026-12-30: 14 call sites across 7 files. (was: 10 across 5 — typed retry, typed
+# circuit breaker and sync hedging emitted no spans at all.)
 grep -c 'StrategyActivity.Start' src/Resilion/CircuitBreaker/CircuitBreakerTypedStrategy.cs
 # Expected: 2 (async + sync). (was: 0.)
 
 # Which span tag keys does the code actually set?  (future-plans #58)
-grep -rho 'SetTag("[^"]*"' src --include='*.cs' | sort -u
-# Expected: only operation.key, outcome, pipeline.name, strategy.name — now set in one place,
-# StrategyActivity. telemetry.md must document exactly this set.
+grep -rhoE 'SetTag\([^,]+' src --include='*.cs' | sort -u
+# Expected: "outcome", "strategy.name", ResilionTelemetry.OperationKeyTag and
+# ResilionTelemetry.PipelineNameTag — all set in StrategyActivity. telemetry.md must document
+# exactly this set.
 
-# Do all counter increments carry both tags?  (retired #49)
-grep -rn '\.Add(1' src/ --include='*.cs' | grep -v '/obj/' | grep -vc 'PipelineNameTag'
-# Expected: 0 — every .Add(1, ...) site passes PipelineNameTag.
-grep -rn '\.Add(1' src/ --include='*.cs' | grep -v '/obj/' | wc -l
-# Expected: 14 sites (the sync hedging increment was added).
+# Do all counter increments go through the emitter, which adds both tags?  (retired #49, #45)
+grep -rn 'ResilionTelemetry\.[A-Za-z]*\.Add(' src/ --include='*.cs' | grep -v '/obj/'
+# Expected: no output — no strategy records a counter directly.
+grep -rn 'TelemetryEmitter.Emit(' src/ --include='*.cs' | grep -v '/obj/' | grep -v 'Telemetry/'
+# Expected 2026-12-30: 12 sites in 7 files (retry 1, circuit breaker 2, timeout 2, fallback 2,
+# hedging 2, rate limiter 2, chaos 1).
+grep -n 'PipelineNameTag\|OperationKeyTag' src/Resilion/Telemetry/TelemetryEmitter.cs
+# Expected: both tags on each of the three recording paths — the two no-options overloads and the
+# enriched TagList.
 
 # Does hedging copy PipelineName to per-attempt contexts?  (future-plans #59)
-grep -n 'PipelineName\|OperationKey\|ContinueOnCapturedContext' src/Resilion/Hedging/HedgingStrategy.cs
-# Expected: PipelineName, OperationKey and ContinueOnCapturedContext are all copied to the
-# per-attempt contexts, on both the async and sync paths. (was: PipelineName was omitted, so every
+grep -n 'PipelineName\|OperationKey\|Telemetry\|ContinueOnCapturedContext' src/Resilion/Hedging/HedgingStrategy.cs
+# Expected: PipelineName, OperationKey, Telemetry and ContinueOnCapturedContext are all copied to
+# the per-attempt contexts, on both the async and sync paths. (was: PipelineName was omitted, so every
 # strategy nested inside hedging emitted a null pipeline.name tag.)
 ```
 
@@ -56,12 +63,14 @@ grep -n 'PipelineName\|OperationKey\|ContinueOnCapturedContext' src/Resilion/Hed
 ```bash
 # Are the tracking files in the format the analyzer consumes?  (future-plans #57)
 grep -c '^Resilion\.' src/Resilion/PublicAPI.Unshipped.txt
-# Shipped.txt is the frozen 1.0 surface; Unshipped.txt holds only `#nullable enable`.
-grep -c '^Resilion\.' src/Resilion/PublicAPI.Shipped.txt      # expected: 293
+# Shipped.txt is the released surface (through 1.0.1); Unshipped.txt holds only what was added
+# since. Expected 2026-12-30: 27 (the #45 telemetry API).
+grep -c '^Resilion\.' src/Resilion/PublicAPI.Shipped.txt      # expected 2026-12-30: 352
 # (was: Unshipped held 242 hand-written lines in a format the analyzer cannot parse, and
 #  Shipped.txt held only comments — so RS0016 fired 742 times and RS0017 508 times.)
-grep -vE '^(#nullable enable|Resilion)' src/*/PublicAPI.Unshipped.txt
-# Expected AFTER the fix: no output.
+grep -vE '^(#nullable enable|((static|virtual|override|abstract|const) )?(Resilion|Microsoft\.Extensions\.DependencyInjection)\.)' src/*/PublicAPI.*.txt
+# Expected: no output — every line is the header or an analyzer-format symbol. (Resilion.Http's
+# IHttpClientBuilder extensions live in Microsoft.Extensions.DependencyInjection by convention.)
 
 # Is anything enforced?
 grep -rn 'TreatWarningsAsErrors\|WarningsAsErrors\|RS00' \
@@ -114,26 +123,24 @@ grep -nE '^## \[' CHANGELOG.md
 ```bash
 # Is the timeout cancellation classification still token-read-based?  (future-plans #46)
 grep -n 'WasCancelledByTimeout' src/Resilion/Timeout/TimeoutStrategy.cs
-sed -n '216,226p' src/Resilion/Timeout/TimeoutStrategy.cs
-# Expected: a single-read `=> cause.WasTimeout`, plus the CancellationCause type. (was: a
+# Expected: four call sites and a single-read definition, `=> cause.WasTimeout`, plus the
+# CancellationCause type. (was: a
 # two-read `linkedCts.IsCancellationRequested && !userToken.IsCancellationRequested`.)
 
 # Does a typed/result mismatch throw, or silently skip?  (future-plans #60)
-grep -n 'WarnTypeMismatch\|InvalidOperationException' src/Resilion/Internal/PipelineComponent.cs
-# Expected: no WarnTypeMismatch, two throw sites.
+grep -n 'WarnTypeMismatch\|throw TypeMismatch' src/Resilion/Internal/PipelineComponent.cs
+# Expected 2026-12-30: no WarnTypeMismatch; four `throw TypeMismatch(...)` sites (async and sync,
+# for both chain paths), sharing one InvalidOperationException factory.
 #
 # Reachability: a typed component must not be constructible into an untyped pipeline.
 grep -n 'public PipelineBuilder AddPipeline\|public PipelineBuilder<TResult> AddPipeline' src/Resilion/PipelineBuilder.cs
 # Expected: the untyped builder accepts only `Pipeline`. If a `Pipeline<T>` overload ever appears
 # here, the mismatch path becomes reachable and the guard stops being defensive.
-#
-# Note: the Debug.WriteLine in WarnTypeMismatch is [Conditional("DEBUG")], so it is compiled OUT
-# of the Release assembly that ships to NuGet. Do not describe it as a diagnostic consumers see.
 
 # Is WhenAny still called in a loop?  (retired #11 — accepted, see its retired row)
 grep -n 'Task.WhenAny\|Task.WhenEach' src/Resilion/Hedging/HedgingStrategy.cs
-# Expected 2026-11-30: WhenAny at :65, :66, :137, :363. No WhenEach (net8.0 target).
-# :65-66 is the hedging-delay race and is correct as written — see the comment at :70-73.
+# Expected 2026-12-30: WhenAny at :89, :90, :161, :396. No WhenEach (net8.0 target).
+# :89-90 is the hedging-delay race and is correct as written — see the comment at :94-97.
 
 # How many independent retry loops exist?  (retired #27)
 grep -c 'for (var attempt = 0' src/Resilion/Retry/*.cs
@@ -147,8 +154,8 @@ grep -c 'for (var attempt = 0' src/Resilion/Retry/*.cs
 # Is the synchronous-execution claim qualified?  (retired #61, #70, #9)
 grep -rn 'Task.Run' src/ --include='*.cs' | grep -v /obj/
 grep -rn 'WaitHandle.WaitOne' src/ --include='*.cs' | grep -v /obj/
-# Expected 2026-11-30 — three Task.Run call sites (plus prose in Internal/SyncOverAsync.cs):
-#   HedgingStrategy.cs:257,334     deliberate, escaping the SynchronizationContext for hedged
+# Expected 2026-12-30 — three Task.Run call sites (plus prose in Internal/SyncOverAsync.cs):
+#   HedgingStrategy.cs:283,367     deliberate, escaping the SynchronizationContext for hedged
 #                                  attempts; both pass a token; not a defect and not tracked
 #   Internal/SyncOverAsync.cs:75   RunOnThreadPool — the one shared sync-over-async helper for
 #                                  event handlers and async fallback factories, taken only under
@@ -226,8 +233,8 @@ grep -niE 'grep (confirms|across)|confirmed via grep' docs/future-plans.md
 echo "entries: $(grep -c '^### [0-9]' docs/future-plans.md)  \
 status: $(grep -c '^\*\*Status:\*\*' docs/future-plans.md)  \
 verified: $(grep -c '^\*\*Verified:\*\*' docs/future-plans.md)"
-# Expected 2026-11-30: 3 / 3 / 3 (since 1.0.0: #4, #9, #11, #27, #48, #54, #63, #64, #65, #66,
-# #67, #68, #69, #70, #71, #72, #73 retired; #72 and #73 filed).
+# Expected 2026-12-30: 4 / 4 / 4 (#5, #47, #74, #75). Since 1.0.0: #4, #9, #11, #27, #45, #48,
+# #54, #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #73 retired; #72–#75 filed.
 
 # No dangling item references anywhere in the docs. A reference resolves if it matches either an
 # active entry or a row in the Retired items table — pointing at a retired number is legitimate.

@@ -4,7 +4,7 @@
     <!-- VersionPrefix, not Version: setting Version explicitly suppresses VersionSuffix handling,
          so `-p:VersionSuffix=pre` would be silently ignored. The release workflow overrides both
          with -p:Version from the git tag. -->
-    <VersionPrefix>1.0.0</VersionPrefix>
+    <VersionPrefix>1.0.1</VersionPrefix>
     <Authors>FreakyAli</Authors>
     <Copyright>Copyright 2026</Copyright>
     <NeutralLanguage>en</NeutralLanguage>

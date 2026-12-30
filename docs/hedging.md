@@ -22,6 +22,7 @@ var result = await pipeline.ExecuteAsync(async ct =>
 |--------|------|---------|-------------|
 | `MaxHedgedAttempts` | `int` | 2 | Total attempts including primary |
 | `HedgingDelay` | `TimeSpan` | 2s | Wait before launching next attempt |
+| `HedgingDelayGenerator` | `Func<HedgingDelayGeneratorArgs, TimeSpan>?` | null | Delay per attempt; when set, `HedgingDelay` is ignored |
 | `ShouldHandle` | `Func<Outcome<T>, bool>` | All except `OperationCanceledException` | What triggers hedging |
 | `ActionGenerator` | `Func<HedgingActionContext, Func<CancellationToken, ValueTask<T>>?>` | null | Custom action per attempt |
 | `OnHedging` | `ResilienceEventHandler<OnHedgingEvent<T>>` | null | Fired before each hedged launch |
@@ -57,6 +58,21 @@ HedgingDelay = Timeout.InfiniteTimeSpan  // Wait for failure, then try next
 ```
 
 Best for: fallback to alternative endpoints without parallel overhead.
+
+### Per-attempt delay (`HedgingDelayGenerator`)
+
+Because the delay selects the mode, a generator selects it per attempt. `AttemptNumber` is the
+0-based index of the attempt about to launch, so `1` is the first hedge:
+
+```csharp
+// Hedge the first attempt eagerly; hedge later ones only on real latency.
+HedgingDelayGenerator = args => args.AttemptNumber == 1
+    ? TimeSpan.Zero
+    : TimeSpan.FromSeconds(1)
+```
+
+A negative result other than `Timeout.InfiniteTimeSpan` is clamped to `TimeSpan.Zero` instead of
+throwing, so a miscalculated delay cannot fail the request.
 
 ## Custom actions per attempt
 
@@ -99,7 +115,7 @@ Hedging requires `Pipeline<TResult>` because it must produce a result of the cor
 
 ## Sync execution
 
-The sync path only supports sequential mode — set `HedgingDelay = Timeout.InfiniteTimeSpan`. Each attempt then runs to completion (or failure) before the next starts. Parallel mode (`TimeSpan.Zero`) and latency mode (any other positive delay) require concurrent execution, so calling `Execute()` with either throws `InvalidOperationException` instead of silently running sequentially — use `ExecuteAsync()` for those modes.
+The sync path only supports sequential mode — set `HedgingDelay = Timeout.InfiniteTimeSpan`. Each attempt then runs to completion (or failure) before the next starts. Parallel mode (`TimeSpan.Zero`) and latency mode (any other positive delay) require concurrent execution, so calling `Execute()` with either throws `InvalidOperationException` instead of silently running sequentially — use `ExecuteAsync()` for those modes. `Execute()` also throws when `HedgingDelayGenerator` is set, for the same reason.
 
 ## Result-based hedging
 

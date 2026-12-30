@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Per-pipeline telemetry options: `PipelineBuilderBase.TelemetryOptions`.** `ResilionTelemetryOptions`
+  carries `MeteringEnrichers` (extra tags on every metric the pipeline emits), `TelemetryListeners`
+  (raw `ResilienceTelemetryEvent`s) and a `SeverityProvider`. Each event has a default
+  `ResilienceEventSeverity`, and returning `None` suppresses it: no metric is recorded and no
+  listener runs. The options are snapshotted at build and apply on the sync and async paths,
+  including hedged attempts. A pipeline built without them emits exactly as before, with the
+  same bytes/op on `RetryLoopBenchmarks`
+- **`ResilionTelemetryOptions.AddLogging(ILogger)` in `Resilion.Extensions`** logs each event at
+  the level matching its severity. `Resilion.Extensions` references
+  `Microsoft.Extensions.Logging.Abstractions` again
+
+## [1.0.1] - 2026-12-12
+
+### Added
+
 - **`DelayGenerator` on `RetryStrategyOptions` and `RetryStrategyOptions<T>` — a retry delay that
   can depend on the outcome.** `RetryDelay` only sees the attempt number, so a delay could not
   follow what the failure said. The generator receives the exception (untyped) or the whole
@@ -529,6 +544,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added an XML doc `<remarks>` on `Outcome<T>`'s implicit operator warning about the `Outcome<Exception>` success-vs-failure ambiguity
 - Documented ordering validation (`ThrowOnOrderingErrors`, `SuppressOrderingWarnings`) in `docs/pipelines.md`
 
-[Unreleased]: https://github.com/FreakyAli/Resilion/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/FreakyAli/Resilion/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/FreakyAli/Resilion/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/FreakyAli/Resilion/compare/v1.0.0-pre...v1.0.0
 [1.0.0-pre]: https://github.com/FreakyAli/Resilion/releases/tag/v1.0.0-pre

@@ -1,10 +1,12 @@
 #nullable enable
 Microsoft.Extensions.DependencyInjection.ResilionHttpClientBuilderExtensions
+Resilion.Http.HttpPipelineBuilderExtensions
 Resilion.Http.HttpRequestReplay
 Resilion.Http.HttpRequestReplay.CloneRequest = 1 -> Resilion.Http.HttpRequestReplay
 Resilion.Http.HttpRequestReplay.ReuseRequest = 0 -> Resilion.Http.HttpRequestReplay
 Resilion.Http.HttpResilienceContextExtensions
 Resilion.Http.HttpResiliencePredicates
+Resilion.Http.HttpRetryAfter
 Resilion.Http.HttpStandardHedgingOptions
 Resilion.Http.HttpStandardHedgingOptions.AttemptTimeout.get -> Resilion.TimeoutStrategyOptions!
 Resilion.Http.HttpStandardHedgingOptions.AttemptTimeout.set -> void
@@ -45,7 +47,13 @@ static Microsoft.Extensions.DependencyInjection.ResilionHttpClientBuilderExtensi
 static Microsoft.Extensions.DependencyInjection.ResilionHttpClientBuilderExtensions.AddStandardResilienceHandler(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!
 static Microsoft.Extensions.DependencyInjection.ResilionHttpClientBuilderExtensions.AddStandardResilienceHandler(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Action<Resilion.Http.HttpStandardResilienceOptions!, System.IServiceProvider!>! configure) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!
 static Microsoft.Extensions.DependencyInjection.ResilionHttpClientBuilderExtensions.AddStandardResilienceHandler(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Action<Resilion.Http.HttpStandardResilienceOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!
+static Resilion.Http.HttpPipelineBuilderExtensions.AddStandardHedgingStrategies(this Resilion.PipelineBuilder<System.Net.Http.HttpResponseMessage!>! builder) -> Resilion.PipelineBuilder<System.Net.Http.HttpResponseMessage!>!
+static Resilion.Http.HttpPipelineBuilderExtensions.AddStandardHedgingStrategies(this Resilion.PipelineBuilder<System.Net.Http.HttpResponseMessage!>! builder, System.Action<Resilion.Http.HttpStandardHedgingOptions!>! configure) -> Resilion.PipelineBuilder<System.Net.Http.HttpResponseMessage!>!
+static Resilion.Http.HttpPipelineBuilderExtensions.AddStandardResilienceStrategies(this Resilion.PipelineBuilder<System.Net.Http.HttpResponseMessage!>! builder) -> Resilion.PipelineBuilder<System.Net.Http.HttpResponseMessage!>!
+static Resilion.Http.HttpPipelineBuilderExtensions.AddStandardResilienceStrategies(this Resilion.PipelineBuilder<System.Net.Http.HttpResponseMessage!>! builder, System.Action<Resilion.Http.HttpStandardResilienceOptions!>! configure) -> Resilion.PipelineBuilder<System.Net.Http.HttpResponseMessage!>!
 static Resilion.Http.HttpResilienceContextExtensions.GetRequestMessage(this Resilion.ResilienceContext! context) -> System.Net.Http.HttpRequestMessage?
 static Resilion.Http.HttpResiliencePredicates.IsTransient(Resilion.Outcome<System.Net.Http.HttpResponseMessage!> outcome) -> bool
 static Resilion.Http.HttpResiliencePredicates.IsTransientException(System.Exception! exception) -> bool
 static Resilion.Http.HttpResiliencePredicates.IsTransientStatusCode(System.Net.HttpStatusCode statusCode) -> bool
+static Resilion.Http.HttpRetryAfter.GetDelay(Resilion.RetryDelayGeneratorArgs<System.Net.Http.HttpResponseMessage!> args) -> System.TimeSpan?
+static Resilion.Http.HttpRetryAfter.GetDelay(System.Net.Http.HttpResponseMessage? response) -> System.TimeSpan?

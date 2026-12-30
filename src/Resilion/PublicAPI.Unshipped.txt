@@ -1,31 +1,28 @@
 #nullable enable
-Resilion.Pipeline.ExecuteOutcome<TResult, TState>(System.Func<TState, Resilion.ResilienceContext!, Resilion.Outcome<TResult>>! action, TState state, Resilion.ResilienceContext! context) -> Resilion.Outcome<TResult>
-Resilion.Pipeline<TResult>.ExecuteOutcome<TState>(System.Func<TState, Resilion.ResilienceContext!, Resilion.Outcome<TResult>>! action, TState state, Resilion.ResilienceContext! context) -> Resilion.Outcome<TResult>
-Resilion.RetryDelayGeneratorArgs
-Resilion.RetryDelayGeneratorArgs.AttemptNumber.get -> int
-Resilion.RetryDelayGeneratorArgs.AttemptNumber.init -> void
-Resilion.RetryDelayGeneratorArgs.Context.get -> Resilion.ResilienceContext!
-Resilion.RetryDelayGeneratorArgs.Context.init -> void
-Resilion.RetryDelayGeneratorArgs.Exception.get -> System.Exception!
-Resilion.RetryDelayGeneratorArgs.Exception.init -> void
-Resilion.RetryDelayGeneratorArgs.RetryDelayGeneratorArgs() -> void
-Resilion.RetryDelayGeneratorArgs.RetryDelayGeneratorArgs(int AttemptNumber, System.Exception! Exception, Resilion.ResilienceContext! Context) -> void
-Resilion.RetryDelayGeneratorArgs<TResult>
-Resilion.RetryDelayGeneratorArgs<TResult>.AttemptNumber.get -> int
-Resilion.RetryDelayGeneratorArgs<TResult>.AttemptNumber.init -> void
-Resilion.RetryDelayGeneratorArgs<TResult>.Context.get -> Resilion.ResilienceContext!
-Resilion.RetryDelayGeneratorArgs<TResult>.Context.init -> void
-Resilion.RetryDelayGeneratorArgs<TResult>.Outcome.get -> Resilion.Outcome<TResult>
-Resilion.RetryDelayGeneratorArgs<TResult>.Outcome.init -> void
-Resilion.RetryDelayGeneratorArgs<TResult>.RetryDelayGeneratorArgs() -> void
-Resilion.RetryDelayGeneratorArgs<TResult>.RetryDelayGeneratorArgs(int AttemptNumber, Resilion.Outcome<TResult> Outcome, Resilion.ResilienceContext! Context) -> void
-Resilion.RetryStrategyOptions.DelayGenerator.get -> System.Func<Resilion.RetryDelayGeneratorArgs, System.TimeSpan?>?
-Resilion.RetryStrategyOptions.DelayGenerator.init -> void
-Resilion.RetryStrategyOptions<TResult>.DelayGenerator.get -> System.Func<Resilion.RetryDelayGeneratorArgs<TResult>, System.TimeSpan?>?
-Resilion.RetryStrategyOptions<TResult>.DelayGenerator.init -> void
-static Resilion.FallbackAction<TResult>.From(System.Func<Resilion.FallbackContext<TResult>, TResult>! factory) -> Resilion.FallbackAction<TResult>
-static Resilion.FallbackAction<TResult>.FromAsync(System.Func<Resilion.FallbackContext<TResult>, System.Threading.Tasks.ValueTask<TResult>>! factory) -> Resilion.FallbackAction<TResult>
-Resilion.ResilienceEventHandlerExtensions
-static Resilion.ResilienceEventHandlerExtensions.InvokeSync<TArgs>(this Resilion.ResilienceEventHandler<TArgs>! handler, TArgs args) -> void
-Resilion.Pipeline.MayRunAttemptsConcurrently.get -> bool
-Resilion.Pipeline<TResult>.MayRunAttemptsConcurrently.get -> bool
+Resilion.MeteringEnricher
+Resilion.PipelineBuilderBase.TelemetryOptions.get -> Resilion.ResilionTelemetryOptions?
+Resilion.PipelineBuilderBase.TelemetryOptions.set -> void
+Resilion.ResilienceEventSeverity
+Resilion.ResilienceEventSeverity.Critical = 5 -> Resilion.ResilienceEventSeverity
+Resilion.ResilienceEventSeverity.Debug = 1 -> Resilion.ResilienceEventSeverity
+Resilion.ResilienceEventSeverity.Error = 4 -> Resilion.ResilienceEventSeverity
+Resilion.ResilienceEventSeverity.Information = 2 -> Resilion.ResilienceEventSeverity
+Resilion.ResilienceEventSeverity.None = 0 -> Resilion.ResilienceEventSeverity
+Resilion.ResilienceEventSeverity.Warning = 3 -> Resilion.ResilienceEventSeverity
+Resilion.ResilienceTelemetryEvent
+Resilion.ResilienceTelemetryEvent.Context.get -> Resilion.ResilienceContext!
+Resilion.ResilienceTelemetryEvent.EventName.get -> string!
+Resilion.ResilienceTelemetryEvent.OperationKey.get -> string?
+Resilion.ResilienceTelemetryEvent.PipelineName.get -> string?
+Resilion.ResilienceTelemetryEvent.ResilienceTelemetryEvent() -> void
+Resilion.ResilienceTelemetryEvent.Severity.get -> Resilion.ResilienceEventSeverity
+Resilion.ResilionTelemetryOptions
+Resilion.ResilionTelemetryOptions.MeteringEnrichers.get -> System.Collections.Generic.IList<Resilion.MeteringEnricher!>!
+Resilion.ResilionTelemetryOptions.ResilionTelemetryOptions() -> void
+Resilion.ResilionTelemetryOptions.SeverityProvider.get -> System.Func<Resilion.ResilienceTelemetryEvent, Resilion.ResilienceEventSeverity>?
+Resilion.ResilionTelemetryOptions.SeverityProvider.set -> void
+Resilion.ResilionTelemetryOptions.TelemetryListeners.get -> System.Collections.Generic.IList<System.Action<Resilion.ResilienceTelemetryEvent>!>!
+Resilion.TelemetryEnrichmentContext
+Resilion.TelemetryEnrichmentContext.AddTag(string! key, object? value) -> void
+Resilion.TelemetryEnrichmentContext.Event.get -> Resilion.ResilienceTelemetryEvent
+Resilion.TelemetryEnrichmentContext.TelemetryEnrichmentContext() -> void

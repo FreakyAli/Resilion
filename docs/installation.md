@@ -36,6 +36,7 @@ Resilion                      (zero dependencies)
   ├── Resilion.RateLimiting   + System.Threading.RateLimiting
   │
   ├── Resilion.Extensions     + Microsoft.Extensions.DependencyInjection.Abstractions
+  │                           + Microsoft.Extensions.Logging.Abstractions
   │                           + Microsoft.Extensions.Options
   │
   ├── Resilion.Http           + Microsoft.Extensions.Http
@@ -52,8 +53,9 @@ default**, because `HttpStandardResilienceOptions.RateLimiter` is typed
 `RateLimiterStrategyOptions?` and that type has to be resolvable to use the options at all. You
 pay one small package reference; you do not get a rate limiter unless you configure one.
 
-There is no `ILogger` dependency anywhere. Resilion emits metrics and spans from the core package,
-and anything you want logged goes through a callback you write, so your logger stays yours.
+The core package has no `ILogger` dependency. It emits metrics and spans, and you log from a
+strategy callback you write. `Resilion.Extensions` also offers `TelemetryOptions.AddLogging(ILogger)`,
+which logs every telemetry event at its severity. See [telemetry.md](telemetry.md#enrichment-listeners-and-severity).
 
 ---
 

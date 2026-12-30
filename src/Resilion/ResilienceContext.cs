@@ -46,6 +46,12 @@ public sealed class ResilienceContext
     internal string? PipelineName { get; set; }
 
     /// <summary>
+    /// The executing pipeline's telemetry options snapshot, or <see langword="null"/> for the
+    /// zero-cost path. Set alongside <see cref="PipelineName"/> by every entry point.
+    /// </summary>
+    internal PipelineTelemetry? Telemetry { get; set; }
+
+    /// <summary>
     /// Gets or sets a value indicating whether async continuations should run on the captured
     /// synchronization context. Defaults to <c>false</c> (library-friendly behavior).
     /// </summary>
@@ -89,6 +95,7 @@ public sealed class ResilienceContext
         CancellationToken = default;
         OperationKey = null;
         PipelineName = null;
+        Telemetry = null;
         ContinueOnCapturedContext = false;
         IsSynchronous = false;
         ChainTerminal = null;

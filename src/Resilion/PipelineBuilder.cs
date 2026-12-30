@@ -46,6 +46,13 @@ public abstract class PipelineBuilderBase
     /// </summary>
     public Action<string>? OnValidationWarning { get; set; }
 
+    /// <summary>
+    /// Gets or sets per-pipeline telemetry options: metric enrichers, event listeners and severity
+    /// overrides. Snapshotted at <c>Build()</c>. When <see langword="null"/> (the default), the
+    /// pipeline emits only the standard tags, at no extra cost.
+    /// </summary>
+    public ResilionTelemetryOptions? TelemetryOptions { get; set; }
+
     private protected bool Built { get; set; }
 
     private protected void ThrowIfBuilt()
@@ -152,7 +159,10 @@ public sealed class PipelineBuilder : PipelineBuilderBase
 
         if (_componentFactories.Count == 0)
         {
-            return Name is not null ? new Pipeline(PipelineComponent.Empty, name: Name) : Pipeline.Empty;
+            var emptyTelemetry = PipelineTelemetry.Create(TelemetryOptions);
+            return Name is not null || emptyTelemetry is not null
+                ? new Pipeline(PipelineComponent.Empty, name: Name, telemetry: emptyTelemetry)
+                : Pipeline.Empty;
         }
 
         // Validate ordering unless suppressed.
@@ -167,7 +177,7 @@ public sealed class PipelineBuilder : PipelineBuilderBase
             component = _componentFactories[i](component);
         }
 
-        return new Pipeline(component, name: Name);
+        return new Pipeline(component, name: Name, telemetry: PipelineTelemetry.Create(TelemetryOptions));
     }
 }
 
@@ -276,7 +286,10 @@ public sealed class PipelineBuilder<TResult> : PipelineBuilderBase
 
         if (_componentFactories.Count == 0)
         {
-            return Name is not null ? new Pipeline<TResult>(PipelineComponent.Empty, name: Name) : Pipeline<TResult>.Empty;
+            var emptyTelemetry = PipelineTelemetry.Create(TelemetryOptions);
+            return Name is not null || emptyTelemetry is not null
+                ? new Pipeline<TResult>(PipelineComponent.Empty, name: Name, telemetry: emptyTelemetry)
+                : Pipeline<TResult>.Empty;
         }
 
         if (!SuppressOrderingWarnings && _strategyTypes.Count >= 2)
@@ -290,7 +303,7 @@ public sealed class PipelineBuilder<TResult> : PipelineBuilderBase
             component = _componentFactories[i](component);
         }
 
-        return new Pipeline<TResult>(component, name: Name);
+        return new Pipeline<TResult>(component, name: Name, telemetry: PipelineTelemetry.Create(TelemetryOptions));
     }
 }
 

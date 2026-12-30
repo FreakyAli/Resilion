@@ -17,7 +17,7 @@ fastest path if you already know Polly.
 | `FallbackAction` (always a delegate) | `FallbackAction<TResult>` | Implicit conversion from a constant value, a sync factory, *or* an async factory — pick whichever fits, the compiler resolves it. |
 | `ResiliencePipelineRegistry<TKey>` | `ResiliencePipelineRegistry<TKey>` (same name) | Resilion additionally exposes `IPipelineProvider<TKey>` — a read-only view for consumers that only retrieve pipelines, never register them. |
 | `Microsoft.Extensions.Http.Resilience` | `Resilion.Http` | `AddStandardResilienceHandler()`, `AddStandardHedgingHandler()` and `AddResilienceHandler(key, ...)` on `IHttpClientBuilder`, under the same names. See [HTTP](#http-migrating-from-microsoftextensionshttpresilience) below. |
-| `AddResilienceEnricher()` | *(not yet available)* | See "Not yet available" below. |
+| `AddResilienceEnricher()`, `TelemetryListeners`, `SeverityProvider` | `builder.TelemetryOptions` (`ResilionTelemetryOptions`) | Per pipeline, set on the builder. Enrichers are `c => c.AddTag(...)` delegates; `AddLogging(ILogger)` in `Resilion.Extensions` is the logging bridge. See [telemetry.md](telemetry.md#enrichment-listeners-and-severity). |
 | Sync via `.Execute(...)` (sync-over-async under the hood for some strategies) | `Execute(...)` (true sync — a blocking wait driven by `TimeProvider`, no `Task` wrapping) | See `docs/architecture.md`'s "Sync vs async" section. |
 
 ## Before/after: the five most common patterns
@@ -243,9 +243,8 @@ on one of these today, Polly remains the better fit until Resilion catches up:
 | Feature | Status |
 |---------|--------|
 | Dedicated testing package (`Resilion.Testing`) | Deferred — `CircuitBreakerStateProvider` and a public `Pipeline.Name` shipped instead |
-| `IConfiguration` binding for the HTTP *standard handler's* options | Unscheduled — strategy options bind already ([configuration.md](configuration.md)) |
+| `IConfiguration` binding for the HTTP *standard handler's* options | Unscheduled (#75) — strategy options bind already ([configuration.md](configuration.md)) |
 | Synchronous `HttpClient.Send` on the *hedging* handler (parallel/latency modes) | Not planned — sync hedging cannot overlap attempts |
-| Per-endpoint hedging routing | Unscheduled |
-| Telemetry enrichment (`MeteringEnricher`, raw listeners) | Planned, lower priority |
+| Per-endpoint hedging routing | Unscheduled (#74) |
 
 See [future-plans.md](future-plans.md) for the full roadmap and [comparison-with-polly.md](comparison-with-polly.md) for an honest side-by-side on where each library is stronger today.

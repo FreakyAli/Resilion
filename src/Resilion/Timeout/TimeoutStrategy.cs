@@ -280,7 +280,7 @@ internal sealed class TimeoutStrategy : Strategy
         TimeSpan elapsed,
         Exception originalException)
     {
-        ResilionTelemetry.TimeoutExpirations.Add(1, new(ResilionTelemetry.PipelineNameTag, context.PipelineName), new(ResilionTelemetry.OperationKeyTag, context.OperationKey));
+        TelemetryEmitter.Emit(ResilionTelemetry.TimeoutExpirations, ResilienceEventSeverity.Error, context);
 
         if (_options.OnTimeout is { } handler)
         {
@@ -296,7 +296,7 @@ internal sealed class TimeoutStrategy : Strategy
         TimeSpan timeout,
         TimeSpan elapsed)
     {
-        ResilionTelemetry.TimeoutExpirations.Add(1, new(ResilionTelemetry.PipelineNameTag, context.PipelineName), new(ResilionTelemetry.OperationKeyTag, context.OperationKey));
+        TelemetryEmitter.Emit(ResilionTelemetry.TimeoutExpirations, ResilienceEventSeverity.Error, context);
 
         if (_options.OnTimeout is { } handler)
         {
