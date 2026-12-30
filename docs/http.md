@@ -93,6 +93,54 @@ resolve singletons only.
 validated when the pipeline is first built, which happens when `IHttpClientFactory` constructs the
 handler chain, so a misconfiguration surfaces at `CreateClient` rather than on the first send.
 
+## From configuration
+
+Both standard handlers take an `IConfigurationSection`:
+
+```json
+{
+  "Resilience": {
+    "Api": {
+      "TotalRequestTimeout": { "Timeout": "00:01:00" },
+      "Retry": { "MaxRetryAttempts": 5, "Delay": { "Kind": "Exponential", "BaseDelay": "00:00:01" } },
+      "CircuitBreaker": { "BreakDuration": "00:00:30" },
+      "AttemptTimeout": { "Timeout": "00:00:05" },
+      "RequestReplay": "CloneRequest"
+    }
+  }
+}
+```
+
+```csharp
+services.AddHttpClient("api")
+    .AddStandardResilienceHandler(configuration.GetSection("Resilience:Api"));
+```
+
+The section's shape is `HttpStandardResilienceConfiguration`, or `HttpStandardHedgingConfiguration`
+for `AddStandardHedgingHandler`, which has `Hedging` in place of `Retry` and no `RequestReplay`.
+Both are in `Resilion.Http.Configuration` and are built from the strategy configuration classes in
+[configuration.md](configuration.md).
+
+- **Missing keys keep the HTTP defaults**, not the strategy classes' generic ones. Setting only
+  `Retry:MaxRetryAttempts` keeps the 2 second backoff and the 10% circuit breaker. A missing
+  section is the defaults throughout.
+- **Delegates survive.** The values are copied onto the options with `with` expressions, so the
+  transient-status predicate and `Retry-After` still apply.
+- **`TimeProvider` and `RateLimiter` are code-only**, and so are predicates and event handlers.
+  Add them with the overload that takes a `configure` delegate, which runs after the section:
+
+```csharp
+services.AddHttpClient("api").AddStandardResilienceHandler(
+    configuration.GetSection("Resilience:Api"),
+    o => o.Retry = o.Retry with { OnRetry = e => { log(e); return default; } });
+```
+
+- **No reload.** The section is read when the client's pipeline is built, and that pipeline is
+  cached. A changed value applies only once the pipeline is rebuilt.
+
+The binding notes in [configuration.md](configuration.md#binding-notes) apply here too, in
+particular: always write a `TimeSpan` in full, because `"5"` binds as five days.
+
 ## Rate limiting
 
 Off by default, which differs from `Microsoft.Extensions.Http.Resilience` 8.x (it enabled a
@@ -301,4 +349,5 @@ Every inner handler must itself support `Send`; the default `HttpMessageHandler.
 ## Known limitations
 
 - **No per-endpoint hedging.** All hedged attempts target the same URI.
-- **No per-request configuration.** The pipeline is built once per client and cached.
+- **No per-request configuration.** The pipeline is built once per client and cached, and a
+  configuration section is not reloaded when it changes.

@@ -37,7 +37,6 @@ entry without a row here — is a bug in this file; see CONTRIBUTING.md § Futur
 |---|------|----------|------|--------|--------|--------|
 | 5 | CancellationTokenSource pooling for Timeout | P2 | Improvement | unscheduled | Medium | Open |
 | 74 | Per-endpoint hedging routing (Resilion.Http) | P2 | Feature | unscheduled | Medium | Open |
-| 75 | `IConfiguration` binding for standard HTTP handler options | P2 | Feature | unscheduled | Small–Medium | Open |
 | 47 | CI code coverage collection | P3 | Infrastructure | unscheduled | Medium | **Blocked** |
 
 ---
@@ -139,41 +138,6 @@ hedges against the same endpoint only, which helps with a slow request but not w
 
 **Effort:** Medium. One option, one change in `BeginAttempt`, tests for routing plus sync `Send` in
 sequential mode, and the docs.
-
----
-
-### 75. `IConfiguration` Binding for the Standard HTTP Handlers' Options
-
-**Status:** Open
-**Type:** Feature
-**Target:** unscheduled
-**Verified:** 2026-12-30 — `grep -rn 'IConfiguration' src/Resilion.Http --include='*.cs'` → no hits.
-`HttpStandardResilienceOptions` and `HttpStandardHedgingOptions` hold strategy options records, which
-carry delegates and cannot be bound directly. `Resilion.Http` already references `Resilion.Extensions`,
-which has the five strategy DTOs in `Resilion.Extensions.Configuration`.
-
-**Why**
-
-Polly's standard handler options bind from `IConfiguration`. Resilion binds individual strategy
-options ([configuration.md](configuration.md)) but not the standard handlers' composite options,
-so an `appsettings.json`-driven HTTP client has to map each section by hand.
-
-**Design**
-
-- `HttpStandardResilienceConfiguration` and `HttpStandardHedgingConfiguration` in
-  `Resilion.Http.Configuration` are composed of the existing DTOs: `TotalRequestTimeout`, `Retry` or
-  `Hedging`, `CircuitBreaker` and `AttemptTimeout`.
-- Each gets an `ApplyTo(options)` method, not `ToOptions()`: it overwrites only the sections present
-  and keeps the rest of the options instance. `ToOptions<HttpResponseMessage>()` leaves `ShouldHandle`
-  null, and `HttpPipelineFactory` substitutes `HttpResiliencePredicates.IsTransient` for a null
-  predicate at build (`:299`), so the HTTP defaults survive. Check with a test that `Retry-After`
-  survives too.
-- `RequestReplay` binds as an enum. `RateLimiter` stays code-only, because its limiter is an object.
-- Overloads `AddStandardResilienceHandler(IConfigurationSection)` and
-  `AddStandardHedgingHandler(IConfigurationSection)`. Reloading on change is out of scope for the
-  first cut; the handler's pipeline is built once per client.
-
-**Effort:** Small to medium. Two DTOs, two overloads, binding tests.
 
 ---
 
@@ -289,6 +253,7 @@ Numbers that have left the active list. **Never reuse a number.**
 | 64 | Synchronous handler invocation is internal | Done — `ResilienceEventHandlerExtensions` and `InvokeSync` made public, with a null check, and documented in [custom-strategies.md](custom-strategies.md#invoking-a-users-callback). See CHANGELOG `[1.0.1]`. |
 | 72 | FallbackAction rejects a bare lambda (CS1660) | Fixed with the entry's option (1): `FallbackAction<T>.From` and `FromAsync`, separate names so `async` lambdas are never ambiguous. Additive; option (2), making it a delegate, stays a 2.0 question. See CHANGELOG `[1.0.1]`. |
 | 45 | Telemetry enrichment (MeteringEnricher, listeners) | Implemented — `PipelineBuilderBase.TelemetryOptions` with enrichers, listeners and a severity provider, plumbed through the context as the entry designed. No-options path unchanged: identical bytes/op on `RetryLoopBenchmarks`. Event names are copied into `ResilienceTelemetryEvent`, so a stored event stays valid after its pooled context is reused. `ILogger` bridge in `Resilion.Extensions`. See CHANGELOG `[Unreleased]` and [telemetry.md](telemetry.md#enrichment-listeners-and-severity). |
+| 75 | `IConfiguration` binding for the standard HTTP handlers' options | Implemented — `HttpStandardResilienceConfiguration` and `HttpStandardHedgingConfiguration` in `Resilion.Http.Configuration`, with `IConfigurationSection` overloads on both handlers. Deviated from the entry twice: the classes default to the HTTP values, not the strategy classes' generic ones, which would have silently reset the backoff and breaker on a partial section; and a second overload takes a `configure` delegate after the section, for predicates and a rate limiter. `Retry-After` and the transient predicate survive, both tested. See CHANGELOG `[Unreleased]` and [http.md](http.md#from-configuration). |
 
 ---
 

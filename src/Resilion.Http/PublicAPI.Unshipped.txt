@@ -1,1 +1,29 @@
 #nullable enable
+Resilion.Http.Configuration.HttpStandardHedgingConfiguration
+Resilion.Http.Configuration.HttpStandardHedgingConfiguration.ApplyTo(Resilion.Http.HttpStandardHedgingOptions! options) -> void
+Resilion.Http.Configuration.HttpStandardHedgingConfiguration.AttemptTimeout.get -> Resilion.Extensions.Configuration.TimeoutStrategyConfiguration?
+Resilion.Http.Configuration.HttpStandardHedgingConfiguration.AttemptTimeout.set -> void
+Resilion.Http.Configuration.HttpStandardHedgingConfiguration.CircuitBreaker.get -> Resilion.Extensions.Configuration.CircuitBreakerStrategyConfiguration?
+Resilion.Http.Configuration.HttpStandardHedgingConfiguration.CircuitBreaker.set -> void
+Resilion.Http.Configuration.HttpStandardHedgingConfiguration.Hedging.get -> Resilion.Extensions.Configuration.HedgingStrategyConfiguration?
+Resilion.Http.Configuration.HttpStandardHedgingConfiguration.Hedging.set -> void
+Resilion.Http.Configuration.HttpStandardHedgingConfiguration.HttpStandardHedgingConfiguration() -> void
+Resilion.Http.Configuration.HttpStandardHedgingConfiguration.TotalRequestTimeout.get -> Resilion.Extensions.Configuration.TimeoutStrategyConfiguration?
+Resilion.Http.Configuration.HttpStandardHedgingConfiguration.TotalRequestTimeout.set -> void
+Resilion.Http.Configuration.HttpStandardResilienceConfiguration
+Resilion.Http.Configuration.HttpStandardResilienceConfiguration.ApplyTo(Resilion.Http.HttpStandardResilienceOptions! options) -> void
+Resilion.Http.Configuration.HttpStandardResilienceConfiguration.AttemptTimeout.get -> Resilion.Extensions.Configuration.TimeoutStrategyConfiguration?
+Resilion.Http.Configuration.HttpStandardResilienceConfiguration.AttemptTimeout.set -> void
+Resilion.Http.Configuration.HttpStandardResilienceConfiguration.CircuitBreaker.get -> Resilion.Extensions.Configuration.CircuitBreakerStrategyConfiguration?
+Resilion.Http.Configuration.HttpStandardResilienceConfiguration.CircuitBreaker.set -> void
+Resilion.Http.Configuration.HttpStandardResilienceConfiguration.HttpStandardResilienceConfiguration() -> void
+Resilion.Http.Configuration.HttpStandardResilienceConfiguration.RequestReplay.get -> Resilion.Http.HttpRequestReplay
+Resilion.Http.Configuration.HttpStandardResilienceConfiguration.RequestReplay.set -> void
+Resilion.Http.Configuration.HttpStandardResilienceConfiguration.Retry.get -> Resilion.Extensions.Configuration.RetryStrategyConfiguration?
+Resilion.Http.Configuration.HttpStandardResilienceConfiguration.Retry.set -> void
+Resilion.Http.Configuration.HttpStandardResilienceConfiguration.TotalRequestTimeout.get -> Resilion.Extensions.Configuration.TimeoutStrategyConfiguration?
+Resilion.Http.Configuration.HttpStandardResilienceConfiguration.TotalRequestTimeout.set -> void
+static Microsoft.Extensions.DependencyInjection.ResilionHttpClientBuilderExtensions.AddStandardHedgingHandler(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, Microsoft.Extensions.Configuration.IConfigurationSection! section) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!
+static Microsoft.Extensions.DependencyInjection.ResilionHttpClientBuilderExtensions.AddStandardHedgingHandler(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, Microsoft.Extensions.Configuration.IConfigurationSection! section, System.Action<Resilion.Http.HttpStandardHedgingOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!
+static Microsoft.Extensions.DependencyInjection.ResilionHttpClientBuilderExtensions.AddStandardResilienceHandler(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, Microsoft.Extensions.Configuration.IConfigurationSection! section) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!
+static Microsoft.Extensions.DependencyInjection.ResilionHttpClientBuilderExtensions.AddStandardResilienceHandler(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, Microsoft.Extensions.Configuration.IConfigurationSection! section, System.Action<Resilion.Http.HttpStandardResilienceOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!

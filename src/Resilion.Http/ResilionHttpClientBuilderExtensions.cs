@@ -1,9 +1,11 @@
 using System.Net.Http;
 using System.Runtime.CompilerServices;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Resilion;
 using Resilion.Extensions;
 using Resilion.Http;
+using Resilion.Http.Configuration;
 using Resilion.Http.Internal;
 
 namespace Microsoft.Extensions.DependencyInjection;
@@ -72,6 +74,56 @@ public static class ResilionHttpClientBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(configure);
         return AddStandardResilienceHandlerCore(builder, configure);
+    }
+
+    /// <summary>
+    /// Adds the standard resilience pipeline to the client, reading its settings from
+    /// configuration.
+    /// </summary>
+    /// <param name="builder">The HTTP client builder.</param>
+    /// <param name="section">
+    /// A section in the shape of <see cref="HttpStandardResilienceConfiguration"/>. Missing keys
+    /// keep the HTTP defaults, and so does a missing section.
+    /// </param>
+    /// <returns>The builder for chaining.</returns>
+    /// <remarks>
+    /// The section is read whenever the pipeline is built, not when this is called. A changed
+    /// value takes effect for a client only after its pipeline is rebuilt; there is no reload.
+    /// </remarks>
+    public static IHttpClientBuilder AddStandardResilienceHandler(
+        this IHttpClientBuilder builder,
+        IConfigurationSection section)
+    {
+        ArgumentNullException.ThrowIfNull(section);
+        return AddStandardResilienceHandlerCore(builder, (options, _) =>
+            HttpConfigurationMapping.Bind<HttpStandardResilienceConfiguration>(section).ApplyTo(options));
+    }
+
+    /// <summary>
+    /// Adds the standard resilience pipeline to the client, reading its settings from
+    /// configuration and then adjusting them in code.
+    /// </summary>
+    /// <param name="builder">The HTTP client builder.</param>
+    /// <param name="section">
+    /// A section in the shape of <see cref="HttpStandardResilienceConfiguration"/>.
+    /// </param>
+    /// <param name="configure">
+    /// Runs after the section is applied, so it sees the configured values and can add what
+    /// configuration cannot hold: predicates, event handlers, a rate limiter.
+    /// </param>
+    /// <returns>The builder for chaining.</returns>
+    public static IHttpClientBuilder AddStandardResilienceHandler(
+        this IHttpClientBuilder builder,
+        IConfigurationSection section,
+        Action<HttpStandardResilienceOptions> configure)
+    {
+        ArgumentNullException.ThrowIfNull(section);
+        ArgumentNullException.ThrowIfNull(configure);
+        return AddStandardResilienceHandlerCore(builder, (options, _) =>
+        {
+            HttpConfigurationMapping.Bind<HttpStandardResilienceConfiguration>(section).ApplyTo(options);
+            configure(options);
+        });
     }
 
     private static IHttpClientBuilder AddStandardResilienceHandlerCore(
@@ -148,6 +200,52 @@ public static class ResilionHttpClientBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(configure);
         return AddStandardHedgingHandlerCore(builder, configure);
+    }
+
+    /// <summary>
+    /// Adds the standard hedging pipeline to the client, reading its settings from configuration.
+    /// </summary>
+    /// <param name="builder">The HTTP client builder.</param>
+    /// <param name="section">
+    /// A section in the shape of <see cref="HttpStandardHedgingConfiguration"/>. Missing keys keep
+    /// the HTTP defaults, and so does a missing section.
+    /// </param>
+    /// <returns>The builder for chaining.</returns>
+    /// <remarks>
+    /// Always clones the request per attempt. The section is read whenever the pipeline is built;
+    /// there is no reload.
+    /// </remarks>
+    public static IHttpClientBuilder AddStandardHedgingHandler(
+        this IHttpClientBuilder builder,
+        IConfigurationSection section)
+    {
+        ArgumentNullException.ThrowIfNull(section);
+        return AddStandardHedgingHandlerCore(builder, (options, _) =>
+            HttpConfigurationMapping.Bind<HttpStandardHedgingConfiguration>(section).ApplyTo(options));
+    }
+
+    /// <summary>
+    /// Adds the standard hedging pipeline to the client, reading its settings from configuration
+    /// and then adjusting them in code.
+    /// </summary>
+    /// <param name="builder">The HTTP client builder.</param>
+    /// <param name="section">
+    /// A section in the shape of <see cref="HttpStandardHedgingConfiguration"/>.
+    /// </param>
+    /// <param name="configure">Runs after the section is applied.</param>
+    /// <returns>The builder for chaining.</returns>
+    public static IHttpClientBuilder AddStandardHedgingHandler(
+        this IHttpClientBuilder builder,
+        IConfigurationSection section,
+        Action<HttpStandardHedgingOptions> configure)
+    {
+        ArgumentNullException.ThrowIfNull(section);
+        ArgumentNullException.ThrowIfNull(configure);
+        return AddStandardHedgingHandlerCore(builder, (options, _) =>
+        {
+            HttpConfigurationMapping.Bind<HttpStandardHedgingConfiguration>(section).ApplyTo(options);
+            configure(options);
+        });
     }
 
     private static IHttpClientBuilder AddStandardHedgingHandlerCore(

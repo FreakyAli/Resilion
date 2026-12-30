@@ -19,6 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`ResilionTelemetryOptions.AddLogging(ILogger)` in `Resilion.Extensions`** logs each event at
   the level matching its severity. `Resilion.Extensions` references
   `Microsoft.Extensions.Logging.Abstractions` again
+- **The standard HTTP handlers bind from `IConfiguration`.** `AddStandardResilienceHandler` and
+  `AddStandardHedgingHandler` take an `IConfigurationSection`, optionally followed by a
+  `configure` delegate that runs after it. The section's shape is
+  `HttpStandardResilienceConfiguration` or `HttpStandardHedgingConfiguration` in
+  `Resilion.Http.Configuration`, built from the existing strategy configuration classes. Their
+  defaults are the HTTP defaults, so missing keys change nothing, and `ApplyTo` copies values
+  onto the options without dropping delegates: the transient-status predicate and `Retry-After`
+  still apply. `TimeProvider` and `RateLimiter` stay code-only. The section is read when the
+  pipeline is built; there is no reload. `Resilion.Http` now references
+  `Microsoft.Extensions.Configuration.Binder`
 
 ## [1.0.1] - 2026-12-12
 

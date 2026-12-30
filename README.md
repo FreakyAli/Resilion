@@ -179,7 +179,7 @@ dotnet add package Resilion.Chaos
 | **Resilion** | Core library with all built-in strategies, metrics and spans | None |
 | **Resilion.Extensions** | DI registration, pipeline registry, reload, `IConfiguration` binding, `ILogger` bridge for telemetry | Microsoft.Extensions.DependencyInjection.Abstractions, Microsoft.Extensions.Logging.Abstractions, Microsoft.Extensions.Options |
 | **Resilion.RateLimiting** | Rate limiting strategy with multiple algorithms | System.Threading.RateLimiting |
-| **Resilion.Http** | `HttpClient` / `IHttpClientFactory` resilience handlers | Microsoft.Extensions.Http, Resilion.Extensions, Resilion.RateLimiting |
+| **Resilion.Http** | `HttpClient` / `IHttpClientFactory` resilience handlers, bindable from `IConfiguration` | Microsoft.Extensions.Http, Microsoft.Extensions.Configuration.Binder, Resilion.Extensions, Resilion.RateLimiting |
 | **Resilion.Chaos** | Fault, outcome, latency and behavior injection for resilience testing | None |
 
 ## Strategies

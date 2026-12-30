@@ -227,9 +227,10 @@ Set `ShouldHandle` explicitly to override that — including to handle exception
 - **No per-endpoint hedging routing.** Polly's `AddStandardHedgingHandler()` returns a builder that
   can route attempts to different authorities. Every Resilion hedged attempt targets the same URI,
   and the hedging handler always clones the request, so it always buffers the body.
-- **No `IConfiguration` binding.** Polly binds `HttpStandardResilienceOptions` from configuration;
-  Resilion configures in code only. The `(o, sp)` overload is the workaround — read your own
-  options from the provider and assign.
+- **`IConfiguration` binding takes a section, not the options type.** Polly binds
+  `HttpStandardResilienceOptions` directly. Resilion's options hold delegates, so the handlers take
+  an `IConfigurationSection` shaped like `HttpStandardResilienceConfiguration` instead. The
+  top-level keys match the options' property names. See [http.md](http.md#from-configuration).
 
 Exceptions behave the same in both: `TimeoutRejectedException`, `CircuitBrokenException` and
 `RateLimitRejectedException` propagate unchanged rather than being wrapped in
@@ -243,7 +244,6 @@ on one of these today, Polly remains the better fit until Resilion catches up:
 | Feature | Status |
 |---------|--------|
 | Dedicated testing package (`Resilion.Testing`) | Deferred — `CircuitBreakerStateProvider` and a public `Pipeline.Name` shipped instead |
-| `IConfiguration` binding for the HTTP *standard handler's* options | Unscheduled (#75) — strategy options bind already ([configuration.md](configuration.md)) |
 | Synchronous `HttpClient.Send` on the *hedging* handler (parallel/latency modes) | Not planned — sync hedging cannot overlap attempts |
 | Per-endpoint hedging routing | Unscheduled (#74) |
 

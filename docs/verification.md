@@ -66,6 +66,8 @@ grep -c '^Resilion\.' src/Resilion/PublicAPI.Unshipped.txt
 # Shipped.txt is the released surface (through 1.0.1); Unshipped.txt holds only what was added
 # since. Expected 2026-12-30: 27 (the #45 telemetry API).
 grep -c '^Resilion\.' src/Resilion/PublicAPI.Shipped.txt      # expected 2026-12-30: 352
+grep -cE '^(static )?(Resilion|Microsoft)\.' src/Resilion.Http/PublicAPI.Unshipped.txt
+# Expected 2026-12-30: 28 (the #75 configuration classes and four handler overloads).
 # (was: Unshipped held 242 hand-written lines in a format the analyzer cannot parse, and
 #  Shipped.txt held only comments — so RS0016 fired 742 times and RS0017 508 times.)
 grep -vE '^(#nullable enable|((static|virtual|override|abstract|const) )?(Resilion|Microsoft\.Extensions\.DependencyInjection)\.)' src/*/PublicAPI.*.txt
@@ -233,8 +235,8 @@ grep -niE 'grep (confirms|across)|confirmed via grep' docs/future-plans.md
 echo "entries: $(grep -c '^### [0-9]' docs/future-plans.md)  \
 status: $(grep -c '^\*\*Status:\*\*' docs/future-plans.md)  \
 verified: $(grep -c '^\*\*Verified:\*\*' docs/future-plans.md)"
-# Expected 2026-12-30: 4 / 4 / 4 (#5, #47, #74, #75). Since 1.0.0: #4, #9, #11, #27, #45, #48,
-# #54, #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #73 retired; #72–#75 filed.
+# Expected 2026-12-30: 3 / 3 / 3 (#5, #47, #74). Since 1.0.0: #4, #9, #11, #27, #45, #48,
+# #54, #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #73, #75 retired; #72–#75 filed.
 
 # No dangling item references anywhere in the docs. A reference resolves if it matches either an
 # active entry or a row in the Retired items table — pointing at a retired number is legitimate.

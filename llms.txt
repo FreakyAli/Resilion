@@ -33,8 +33,8 @@ Key facts for generating correct code:
 
 ## Integration
 
-- [HttpClient](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/http.md): standard handlers, `Retry-After`, request replay, synchronous `Send`, known limitations
-- [Configuration binding](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/configuration.md): bindable DTOs with `ToOptions()`
+- [HttpClient](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/http.md): standard handlers, binding them from `IConfiguration`, `Retry-After`, request replay, synchronous `Send`, known limitations
+- [Configuration binding](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/configuration.md): bindable DTOs with `ToOptions()`, and sections for the standard HTTP handlers
 - [Dynamic reload](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/dynamic-reload.md): `AddResiliencePipeline<TOptions>` with `IOptionsMonitor`, registry consistency
 - [Telemetry](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/telemetry.md): instruments, tags, spans, enrichment, listeners, severity, `AddLogging`
 - [Testing](https://raw.githubusercontent.com/FreakyAli/Resilion/master/docs/testing.md): `Pipeline.Empty` as a stand-in, `FakeTimeProvider` on both paths, retry, circuit state, manual control, fallback and callbacks

@@ -40,6 +40,7 @@ Resilion                      (zero dependencies)
   │                           + Microsoft.Extensions.Options
   │
   ├── Resilion.Http           + Microsoft.Extensions.Http
+  │                           + Microsoft.Extensions.Configuration.Binder
   │                           + Resilion.Extensions, Resilion.RateLimiting
   │
   └── Resilion.Chaos          (no further dependencies)
