@@ -25,6 +25,7 @@ internal sealed class CircuitBreakerStateMachine
     private volatile CircuitState _state = CircuitState.Closed;
     private long _openedAtTimestamp;
     private int _halfOpenAttempts;
+    private long _halfOpenGeneration;
     private int _tripCount;
     private TimeSpan _effectiveBreakDuration;
 
@@ -98,16 +99,28 @@ internal sealed class CircuitBreakerStateMachine
                 if (elapsed >= _effectiveBreakDuration)
                 {
                     CircuitStateChangedEvent? pendingEvent = null;
+                    long generation = 0;
                     lock (_lock)
                     {
                         if (_state == CircuitState.Open)
                         {
                             pendingEvent = TransitionTo(CircuitState.HalfOpen, context);
                             _halfOpenAttempts = 1;
+                            generation = ++_halfOpenGeneration;
                         }
                     }
 
-                    FireEvent(pendingEvent);
+                    try
+                    {
+                        FireEvent(pendingEvent);
+                    }
+                    catch when (pendingEvent is not null)
+                    {
+                        // This call took the half-open probe but will not run, so nothing would
+                        // ever record its outcome and the circuit would reject every later call.
+                        ReleaseProbe(generation);
+                        throw;
+                    }
 
                     return _state is CircuitState.Open or CircuitState.Isolated
                         ? CreateRejectException()
@@ -304,6 +317,22 @@ internal sealed class CircuitBreakerStateMachine
         var previous = _state;
         _state = newState;
         return new CircuitStateChangedEvent(previous, newState, context);
+    }
+
+    /// <summary>
+    /// Gives back the half-open probe taken by the transition numbered <paramref name="generation"/>,
+    /// if it is still held. A later transition, reset or recorded outcome changes the state or the
+    /// number, so another call's probe is never released.
+    /// </summary>
+    private void ReleaseProbe(long generation)
+    {
+        lock (_lock)
+        {
+            if (_state == CircuitState.HalfOpen && _halfOpenGeneration == generation)
+            {
+                _halfOpenAttempts = 0;
+            }
+        }
     }
 
     private CircuitBrokenException CreateRejectException()

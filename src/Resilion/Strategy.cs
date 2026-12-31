@@ -29,6 +29,17 @@ public abstract class Strategy : IDisposable, IAsyncDisposable
     internal virtual bool MayInvokeCallbackConcurrently => true;
 
     /// <summary>
+    /// Whether this strategy, as configured, refuses its synchronous path. Not the same as
+    /// <see cref="MayInvokeCallbackConcurrently"/>: single-attempt hedging never overlaps, yet
+    /// its synchronous path still refuses a finite delay or a generator.
+    /// </summary>
+    /// <remarks>
+    /// False by default: a strategy that does not override <c>Execute</c> falls back to the
+    /// asynchronous path, which runs outside a <see cref="SynchronizationContext"/>.
+    /// </remarks>
+    internal virtual bool RequiresAsyncExecution => false;
+
+    /// <summary>
     /// Whether this strategy only ever invokes its callback with the context it received — or,
     /// for hedging, with per-attempt contexts it prepares itself — so the pre-composed chain can
     /// hand it a cached "next" delegate that reads the terminal from the context.
@@ -120,6 +131,17 @@ public abstract class Strategy<TResult> : IDisposable, IAsyncDisposable
     /// Surfaced publicly as <see cref="Pipeline.MayRunAttemptsConcurrently"/>.
     /// </remarks>
     internal virtual bool MayInvokeCallbackConcurrently => true;
+
+    /// <summary>
+    /// Whether this strategy, as configured, refuses its synchronous path. Not the same as
+    /// <see cref="MayInvokeCallbackConcurrently"/>: single-attempt hedging never overlaps, yet
+    /// its synchronous path still refuses a finite delay or a generator.
+    /// </summary>
+    /// <remarks>
+    /// False by default: a strategy that does not override <c>Execute</c> falls back to the
+    /// asynchronous path, which runs outside a <see cref="SynchronizationContext"/>.
+    /// </remarks>
+    internal virtual bool RequiresAsyncExecution => false;
 
     /// <summary>
     /// Whether this strategy only ever invokes its callback with the context it received — or,

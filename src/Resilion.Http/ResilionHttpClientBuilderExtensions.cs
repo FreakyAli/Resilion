@@ -1,9 +1,10 @@
 using System.Net.Http;
-using System.Runtime.CompilerServices;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Resilion;
 using Resilion.Extensions;
 using Resilion.Http;
+using Resilion.Http.Configuration;
 using Resilion.Http.Internal;
 
 namespace Microsoft.Extensions.DependencyInjection;
@@ -74,6 +75,56 @@ public static class ResilionHttpClientBuilderExtensions
         return AddStandardResilienceHandlerCore(builder, configure);
     }
 
+    /// <summary>
+    /// Adds the standard resilience pipeline to the client, reading its settings from
+    /// configuration.
+    /// </summary>
+    /// <param name="builder">The HTTP client builder.</param>
+    /// <param name="section">
+    /// A section in the shape of <see cref="HttpStandardResilienceConfiguration"/>. Missing keys
+    /// keep the HTTP defaults, and so does a missing section.
+    /// </param>
+    /// <returns>The builder for chaining.</returns>
+    /// <remarks>
+    /// The section is read whenever the pipeline is built, not when this is called. A changed
+    /// value takes effect for a client only after its pipeline is rebuilt; there is no reload.
+    /// </remarks>
+    public static IHttpClientBuilder AddStandardResilienceHandler(
+        this IHttpClientBuilder builder,
+        IConfigurationSection section)
+    {
+        ArgumentNullException.ThrowIfNull(section);
+        return AddStandardResilienceHandlerCore(builder, (options, _) =>
+            HttpConfigurationMapping.Bind<HttpStandardResilienceConfiguration>(section).ApplyTo(options));
+    }
+
+    /// <summary>
+    /// Adds the standard resilience pipeline to the client, reading its settings from
+    /// configuration and then adjusting them in code.
+    /// </summary>
+    /// <param name="builder">The HTTP client builder.</param>
+    /// <param name="section">
+    /// A section in the shape of <see cref="HttpStandardResilienceConfiguration"/>.
+    /// </param>
+    /// <param name="configure">
+    /// Runs after the section is applied, so it sees the configured values and can add what
+    /// configuration cannot hold: predicates, event handlers, a rate limiter.
+    /// </param>
+    /// <returns>The builder for chaining.</returns>
+    public static IHttpClientBuilder AddStandardResilienceHandler(
+        this IHttpClientBuilder builder,
+        IConfigurationSection section,
+        Action<HttpStandardResilienceOptions> configure)
+    {
+        ArgumentNullException.ThrowIfNull(section);
+        ArgumentNullException.ThrowIfNull(configure);
+        return AddStandardResilienceHandlerCore(builder, (options, _) =>
+        {
+            HttpConfigurationMapping.Bind<HttpStandardResilienceConfiguration>(section).ApplyTo(options);
+            configure(options);
+        });
+    }
+
     private static IHttpClientBuilder AddStandardResilienceHandlerCore(
         IHttpClientBuilder builder,
         Action<HttpStandardResilienceOptions, IServiceProvider>? configure)
@@ -83,18 +134,11 @@ public static class ResilionHttpClientBuilderExtensions
         var pipelineKey = PipelineKey(builder, "standard");
         Register(builder, pipelineKey, (b, sp) => HttpPipelineFactory.ConfigureStandard(b, configure, sp));
 
-        // RequestReplay lives on the options, which are not materialised until the pipeline is
-        // built — but the handler needs it at construction. Resolve it by building the options
-        // once more here rather than reaching into the pipeline.
-        return AddHandler(builder, pipelineKey, sp =>
-        {
-            var probe = new HttpStandardResilienceOptions
-            {
-                TimeProvider = sp.GetService<TimeProvider>() ?? TimeProvider.System,
-            };
-            configure?.Invoke(probe, sp);
-            return probe.RequestReplay;
-        });
+        // RequestReplay lives on the options, which are only materialised while the pipeline is
+        // built. ConfigureStandard records it on that pipeline, so read it back from the pipeline
+        // the handler runs rather than running the caller's configure delegate a second time.
+        return AddHandler(builder, pipelineKey, static pipeline =>
+            pipeline.ExtensionState is HttpRequestReplay replay ? replay : HttpRequestReplay.ReuseRequest);
     }
 
     /// <summary>
@@ -150,6 +194,52 @@ public static class ResilionHttpClientBuilderExtensions
         return AddStandardHedgingHandlerCore(builder, configure);
     }
 
+    /// <summary>
+    /// Adds the standard hedging pipeline to the client, reading its settings from configuration.
+    /// </summary>
+    /// <param name="builder">The HTTP client builder.</param>
+    /// <param name="section">
+    /// A section in the shape of <see cref="HttpStandardHedgingConfiguration"/>. Missing keys keep
+    /// the HTTP defaults, and so does a missing section.
+    /// </param>
+    /// <returns>The builder for chaining.</returns>
+    /// <remarks>
+    /// Always clones the request per attempt. The section is read whenever the pipeline is built;
+    /// there is no reload.
+    /// </remarks>
+    public static IHttpClientBuilder AddStandardHedgingHandler(
+        this IHttpClientBuilder builder,
+        IConfigurationSection section)
+    {
+        ArgumentNullException.ThrowIfNull(section);
+        return AddStandardHedgingHandlerCore(builder, (options, _) =>
+            HttpConfigurationMapping.Bind<HttpStandardHedgingConfiguration>(section).ApplyTo(options));
+    }
+
+    /// <summary>
+    /// Adds the standard hedging pipeline to the client, reading its settings from configuration
+    /// and then adjusting them in code.
+    /// </summary>
+    /// <param name="builder">The HTTP client builder.</param>
+    /// <param name="section">
+    /// A section in the shape of <see cref="HttpStandardHedgingConfiguration"/>.
+    /// </param>
+    /// <param name="configure">Runs after the section is applied.</param>
+    /// <returns>The builder for chaining.</returns>
+    public static IHttpClientBuilder AddStandardHedgingHandler(
+        this IHttpClientBuilder builder,
+        IConfigurationSection section,
+        Action<HttpStandardHedgingOptions> configure)
+    {
+        ArgumentNullException.ThrowIfNull(section);
+        ArgumentNullException.ThrowIfNull(configure);
+        return AddStandardHedgingHandlerCore(builder, (options, _) =>
+        {
+            HttpConfigurationMapping.Bind<HttpStandardHedgingConfiguration>(section).ApplyTo(options);
+            configure(options);
+        });
+    }
+
     private static IHttpClientBuilder AddStandardHedgingHandlerCore(
         IHttpClientBuilder builder,
         Action<HttpStandardHedgingOptions, IServiceProvider>? configure)
@@ -160,21 +250,13 @@ public static class ResilionHttpClientBuilderExtensions
         Register(builder, pipelineKey, (b, sp) => HttpPipelineFactory.ConfigureHedging(b, configure, sp));
 
         // Hedged attempts can overlap, so cloning is mandatory. Eager disposal is decided by the
-        // built pipeline: only sequential hedging gets it.
-        // Whether HttpClient.Send is honoured depends on the hedging mode, which, like the
-        // standard handler's RequestReplay, is only known by building the options.
+        // built pipeline: only sequential hedging gets it. So is whether HttpClient.Send is
+        // honoured: asked of the pipeline the handler runs, rather than of options built a second
+        // time, which a configuration section could have changed in between.
         return AddHandler(
             builder, pipelineKey,
-            _ => HttpRequestReplay.CloneRequest,
-            sp =>
-            {
-                var probe = new HttpStandardHedgingOptions
-                {
-                    TimeProvider = sp.GetService<TimeProvider>() ?? TimeProvider.System,
-                };
-                configure?.Invoke(probe, sp);
-                return HttpPipelineFactory.SyncSendRefusal(probe);
-            });
+            static _ => HttpRequestReplay.CloneRequest,
+            refuseUnsupportedSyncSend: true);
     }
 
     /// <summary>
@@ -292,7 +374,6 @@ public static class ResilionHttpClientBuilderExtensions
     {
         ThrowIfKeyAlreadyRegistered(builder, pipelineKey);
 
-        builder.Services.TryAddSingleton<HttpResilienceRootProvider>();
         builder.Services.AddSingleton(new ResilionHttpPipelineMarker(pipelineKey));
         builder.Services.ConfigureResiliencePipelineRegistry(registry =>
             registry.RegisterPipeline(pipelineKey, configure));
@@ -306,48 +387,34 @@ public static class ResilionHttpClientBuilderExtensions
 
     /// <param name="builder">The HTTP client builder.</param>
     /// <param name="pipelineKey">The registry key of the handler's pipeline.</param>
-    /// <param name="resolveReplay">Works out the request-replay mode from the root provider.</param>
-    /// <param name="resolveSyncSendRefusal">
-    /// Works out why <c>HttpClient.Send</c> must be refused, or <see langword="null"/> when it is
-    /// always supported. Evaluated on the first synchronous send only, once per root provider.
+    /// <param name="resolveReplay">Works out the request-replay mode from the built pipeline.</param>
+    /// <param name="refuseUnsupportedSyncSend">
+    /// Refuse <c>HttpClient.Send</c>, before anything is buffered or sent, when a strategy in the
+    /// built pipeline refuses its synchronous path. In the standard hedging pipeline only hedging
+    /// can, and only when it is not sequential — whatever its attempt count.
     /// </param>
     private static IHttpClientBuilder AddHandler(
         IHttpClientBuilder builder,
         string pipelineKey,
-        Func<IServiceProvider, HttpRequestReplay> resolveReplay,
-        Func<IServiceProvider, string?>? resolveSyncSendRefusal = null)
+        Func<Pipeline<HttpResponseMessage>, HttpRequestReplay> resolveReplay,
+        bool refuseUnsupportedSyncSend = false)
     {
-        // Resolved once per root provider, not per handler rotation. Working out the replay mode
-        // means running the caller's configure delegate again, and IHttpClientFactory rebuilds the
-        // handler chain roughly every two minutes — so without caching the delegate runs for the
-        // lifetime of the app. ConditionalWeakTable keys by root provider identity, so two
-        // ServiceProviders built from the same ServiceCollection each get their own Lazy and
-        // their own resolved replay mode. Lazy's default mode is publication-safe, so concurrent
-        // first resolutions on the same provider agree on one value.
-        var replayCache = new ConditionalWeakTable<IServiceProvider, Lazy<HttpRequestReplay>>();
-
-        // Same caching, for the same reason, but the Lazy is handed to the handler unevaluated:
-        // most clients never call Send, and they should not run the caller's delegate again
-        // to answer a question nobody asked.
-        var syncSendCache = resolveSyncSendRefusal is null
-            ? null
-            : new ConditionalWeakTable<IServiceProvider, Lazy<string?>>();
-
         builder.AddHttpMessageHandler(sp =>
         {
-            var root = sp.GetRequiredService<HttpResilienceRootProvider>().Services;
-            var replay = replayCache.GetValue(root, r => new Lazy<HttpRequestReplay>(() => resolveReplay(r)));
-            var syncSendRefusal = syncSendCache?.GetValue(
-                root, r => new Lazy<string?>(() => resolveSyncSendRefusal!(r)));
-
             var pipeline = sp.GetRequiredService<IPipelineProvider<string>>()
                 .GetPipeline<HttpResponseMessage>(pipelineKey);
 
             // Asked of the built pipeline rather than assumed per handler kind, so a pipeline from
             // AddResilienceHandler, or a sequential hedging pipeline, disposes a discarded response
             // as soon as the next attempt starts whenever its attempts provably cannot overlap.
+            // The replay mode and the sync-send refusal come from the same instance, so neither
+            // reruns the caller's configuration, and a rebuilt pipeline brings its own.
+            var syncSendRefusal = refuseUnsupportedSyncSend && pipeline.RequiresAsyncExecution
+                ? HttpPipelineFactory.ConcurrentHedgingSyncSendRefusal
+                : null;
+
             return new ResilienceHandler(
-                pipeline, replay.Value, sequentialAttempts: !pipeline.MayRunAttemptsConcurrently, syncSendRefusal);
+                pipeline, resolveReplay(pipeline), sequentialAttempts: !pipeline.MayRunAttemptsConcurrently, syncSendRefusal);
         });
 
         return builder;

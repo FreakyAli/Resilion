@@ -72,7 +72,7 @@ Default severities:
 | Event | Severity |
 |-------|----------|
 | Retry, fallback, hedged attempt | `Warning` |
-| Circuit opened or isolated | `Error` |
+| Circuit opened | `Error` |
 | Circuit half-open | `Warning` |
 | Circuit closed | `Information` |
 | Timeout, rate-limiter rejection | `Error` |
@@ -83,6 +83,12 @@ How it behaves:
 - **Snapshotted at `Build()`.** Changing the options afterwards does not affect a built pipeline.
 - **Applies to both paths and to every strategy in the pipeline**, including strategies nested
   inside hedging. It applies to metrics only, not to spans.
+- **A pipeline composed with `AddPipeline` keeps its own options** for its own strategies; the
+  strategies around it report with the outer pipeline's. Built without options, it reports with the
+  outer pipeline's. Either way its events carry the outer pipeline's name.
+- **A pipeline run inside another's callback with the same context**, through `ExecuteOutcome` or
+  `ExecuteOutcomeAsync`, reports with its own name and options, and the outer pipeline's are
+  restored when it returns.
 - **`None` suppresses the event.** No metric is recorded and no listener runs.
 - **Enrichers run only while something listens to the instrument.** Listeners always run.
 - **Exceptions propagate.** Enrichers, listeners and the severity provider run inline when the event

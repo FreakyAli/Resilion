@@ -14,4 +14,12 @@ internal static class HttpResilienceKeys
 {
     internal static readonly ResiliencePropertyKey<HttpRequestMessage> RequestMessage =
         new("Resilion.Http.RequestMessage");
+
+    /// <summary>
+    /// The standard hedging handler's <see cref="HttpStandardHedgingOptions.RouteAttempt"/>, put on
+    /// the context by <see cref="HttpAttemptRoutingStrategy"/> and read by the handler when it
+    /// clones each attempt's request.
+    /// </summary>
+    internal static readonly ResiliencePropertyKey<Func<HttpRoutingArgs, Uri?>> AttemptRouter =
+        new("Resilion.Http.AttemptRouter");
 }

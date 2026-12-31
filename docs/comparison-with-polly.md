@@ -57,8 +57,8 @@ productive.
 
 **HTTP specifics Polly's handler still does better.** Both libraries now give you
 `AddStandardResilienceHandler()` on `IHttpClientBuilder` (see [http.md](http.md)), but Polly's
-package additionally supports per-endpoint hedging routing, binds its standard options from
-`IConfiguration`, and runs its hedging handler under synchronous `HttpClient.Send`. Resilion
+package additionally offers ordered and weighted endpoint groups with a circuit breaker per
+endpoint, and runs its hedging handler under synchronous `HttpClient.Send`. Resilion
 supports `Send` for the standard handler and custom pipelines, but its hedging handler refuses
 `Send` outside sequential mode rather than quietly running attempts one at a time. (Both honour
 `Retry-After` on retried responses by default.)
@@ -84,19 +84,17 @@ These were listed here as reasons to choose Polly and no longer are:
 | A way to observe circuit state | `CircuitBreakerStateProvider` |
 | `IConfiguration` binding for strategy options | `Resilion.Extensions.Configuration` DTOs with `ToOptions()` |
 | Chaos engineering (Polly's Simmy) | `Resilion.Chaos` — fault, outcome, latency and behavior injection |
+| Per-endpoint hedging routing | `HttpStandardHedgingOptions.RouteAttempt` — see [http.md](http.md#routing-attempts-to-other-endpoints) |
+| `IConfiguration` binding for the standard HTTP handlers | `IConfigurationSection` overloads — see [http.md](http.md#from-configuration) |
 | Telemetry enrichment (`MeteringEnricher`, listeners, severity) | `PipelineBuilderBase.TelemetryOptions` — see [telemetry.md](telemetry.md#enrichment-listeners-and-severity) |
 
 ## Roadmap to close the gap
 
-Each gap above that Resilion intends to close has an entry in [future-plans.md](future-plans.md):
-
-| Feature | Priority | Target | future-plans.md item |
-|---------|----------|--------|----------------------|
-| Per-endpoint hedging routing | P2 | unscheduled | #74 |
-| `IConfiguration` binding for the standard HTTP handlers' options | P2 | unscheduled | #75 |
-
-Synchronous `Send` on the parallel hedging handler is not planned, because synchronous hedging
-cannot run attempts at the same time.
+No gap above is scheduled in [future-plans.md](future-plans.md) right now. Two are known and not
+planned: synchronous `Send` on the parallel hedging handler, because synchronous hedging cannot
+run attempts at the same time, and Polly-style endpoint groups with a circuit breaker per
+endpoint, because `RouteAttempt` already covers routing and a helper can be built on it if anyone
+needs one.
 
 A `Resilion.Testing` package is **not** on this list any more. It was deferred rather than
 scheduled: the two things it would actually have provided that nothing else could — a way to read

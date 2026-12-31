@@ -142,7 +142,8 @@ public sealed class PipelineBuilder : PipelineBuilderBase
         ThrowIfBuilt();
         ArgumentNullException.ThrowIfNull(pipeline);
         var outerComponent = pipeline.Component;
-        _componentFactories.Add(next => new DelegatingComponent(outerComponent, next));
+        var telemetry = pipeline.Telemetry;
+        _componentFactories.Add(next => new DelegatingComponent(outerComponent, next, telemetry));
         _strategyTypes.Add(StrategyType.Custom);
         return this;
     }
@@ -190,6 +191,13 @@ public sealed class PipelineBuilder<TResult> : PipelineBuilderBase
 {
     private readonly List<Func<PipelineComponent, PipelineComponent>> _componentFactories = [];
     private readonly List<StrategyType> _strategyTypes = [];
+
+    /// <summary>
+    /// State an extension package records while configuring, carried onto the built pipeline as
+    /// <see cref="Pipeline{TResult}.ExtensionState"/>, so it stays tied to that pipeline instance
+    /// across rebuilds instead of being worked out again from options that may have changed.
+    /// </summary>
+    internal object? ExtensionState { get; set; }
 
     /// <summary>
     /// Adds a non-generic strategy (e.g., Timeout, RateLimiter) to the typed pipeline.
@@ -257,7 +265,8 @@ public sealed class PipelineBuilder<TResult> : PipelineBuilderBase
         ThrowIfBuilt();
         ArgumentNullException.ThrowIfNull(pipeline);
         var outerComponent = pipeline.Component;
-        _componentFactories.Add(next => new DelegatingComponent(outerComponent, next));
+        var telemetry = pipeline.Telemetry;
+        _componentFactories.Add(next => new DelegatingComponent(outerComponent, next, telemetry));
         _strategyTypes.Add(StrategyType.Custom);
         return this;
     }
@@ -270,7 +279,8 @@ public sealed class PipelineBuilder<TResult> : PipelineBuilderBase
         ThrowIfBuilt();
         ArgumentNullException.ThrowIfNull(pipeline);
         var outerComponent = pipeline.Component;
-        _componentFactories.Add(next => new DelegatingComponent(outerComponent, next));
+        var telemetry = pipeline.Telemetry;
+        _componentFactories.Add(next => new DelegatingComponent(outerComponent, next, telemetry));
         _strategyTypes.Add(StrategyType.Custom);
         return this;
     }
@@ -287,8 +297,11 @@ public sealed class PipelineBuilder<TResult> : PipelineBuilderBase
         if (_componentFactories.Count == 0)
         {
             var emptyTelemetry = PipelineTelemetry.Create(TelemetryOptions);
-            return Name is not null || emptyTelemetry is not null
+            return Name is not null || emptyTelemetry is not null || ExtensionState is not null
                 ? new Pipeline<TResult>(PipelineComponent.Empty, name: Name, telemetry: emptyTelemetry)
+                {
+                    ExtensionState = ExtensionState,
+                }
                 : Pipeline<TResult>.Empty;
         }
 
@@ -303,7 +316,10 @@ public sealed class PipelineBuilder<TResult> : PipelineBuilderBase
             component = _componentFactories[i](component);
         }
 
-        return new Pipeline<TResult>(component, name: Name, telemetry: PipelineTelemetry.Create(TelemetryOptions));
+        return new Pipeline<TResult>(component, name: Name, telemetry: PipelineTelemetry.Create(TelemetryOptions))
+        {
+            ExtensionState = ExtensionState,
+        };
     }
 }
 
@@ -339,15 +355,26 @@ internal sealed class DelegatingComponent : PipelineComponent
 {
     private readonly PipelineComponent _inner;
     private readonly PipelineComponent _next;
+    private readonly PipelineTelemetry? _innerTelemetry;
 
-    internal DelegatingComponent(PipelineComponent inner, PipelineComponent next)
+    /// <param name="inner">The composed pipeline's chain.</param>
+    /// <param name="next">The rest of this pipeline's chain.</param>
+    /// <param name="innerTelemetry">
+    /// The composed pipeline's own telemetry options, or <see langword="null"/> if it was built
+    /// without any, in which case its strategies report with this pipeline's.
+    /// </param>
+    internal DelegatingComponent(PipelineComponent inner, PipelineComponent next, PipelineTelemetry? innerTelemetry = null)
     {
         _inner = inner;
         _next = next;
+        _innerTelemetry = innerTelemetry;
     }
 
     internal override bool MayRunAttemptsConcurrently
         => _inner.MayRunAttemptsConcurrently || _next.MayRunAttemptsConcurrently;
+
+    internal override bool RequiresAsyncExecution
+        => _inner.RequiresAsyncExecution || _next.RequiresAsyncExecution;
 
     // A composed pipeline's components are shared with that pipeline's own standalone use, so
     // they cannot assume the terminal in the slot is theirs. The nested segment, and everything
@@ -362,18 +389,88 @@ internal sealed class DelegatingComponent : PipelineComponent
         Func<ResilienceContext, ValueTask<Outcome<TResult>>> callback,
         ResilienceContext context)
     {
-        return _inner.ExecuteAsync(
-            ctx => _next.ExecuteAsync(callback, ctx),
-            context);
+        if (_innerTelemetry is null)
+        {
+            return _inner.ExecuteAsync(
+                ctx => _next.ExecuteAsync(callback, ctx),
+                context);
+        }
+
+        return ExecuteWithInnerTelemetryAsync(callback, context);
     }
 
     internal override Outcome<TResult> Execute<TResult>(
         Func<ResilienceContext, Outcome<TResult>> callback,
         ResilienceContext context)
     {
-        return _inner.Execute(
-            ctx => _next.Execute(callback, ctx),
-            context);
+        if (_innerTelemetry is null)
+        {
+            return _inner.Execute(
+                ctx => _next.Execute(callback, ctx),
+                context);
+        }
+
+        var outer = context.Telemetry;
+        context.Telemetry = _innerTelemetry;
+        try
+        {
+            return _inner.Execute(
+                ctx =>
+                {
+                    // The rest of this pipeline reports with its own options, and the composed
+                    // pipeline's strategies resume with theirs once it returns.
+                    var inner = ctx.Telemetry;
+                    ctx.Telemetry = outer;
+                    try
+                    {
+                        return _next.Execute(callback, ctx);
+                    }
+                    finally
+                    {
+                        ctx.Telemetry = inner;
+                    }
+                },
+                context);
+        }
+        finally
+        {
+            context.Telemetry = outer;
+        }
+    }
+
+    /// <summary>
+    /// Runs the composed pipeline with its own telemetry options on the context, and the rest of
+    /// this pipeline with this one's. Hedged attempts copy the context's telemetry when they
+    /// launch, so they report with the composed pipeline's options as well.
+    /// </summary>
+    private async ValueTask<Outcome<TResult>> ExecuteWithInnerTelemetryAsync<TResult>(
+        Func<ResilienceContext, ValueTask<Outcome<TResult>>> callback,
+        ResilienceContext context)
+    {
+        var outer = context.Telemetry;
+        context.Telemetry = _innerTelemetry;
+        try
+        {
+            return await _inner.ExecuteAsync(
+                async ctx =>
+                {
+                    var inner = ctx.Telemetry;
+                    ctx.Telemetry = outer;
+                    try
+                    {
+                        return await _next.ExecuteAsync(callback, ctx).ConfigureAwait(ctx.ContinueOnCapturedContext);
+                    }
+                    finally
+                    {
+                        ctx.Telemetry = inner;
+                    }
+                },
+                context).ConfigureAwait(context.ContinueOnCapturedContext);
+        }
+        finally
+        {
+            context.Telemetry = outer;
+        }
     }
 
     public override void Dispose()

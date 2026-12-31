@@ -29,7 +29,7 @@ User provides CancellationToken
                  (linked to both total and attempt timeouts)
 ```
 
-Each Timeout strategy creates a linked `CancellationTokenSource`. The inner delegate always gets the most restrictive token. After each strategy completes, it restores the original token.
+Each Timeout strategy passes on a token of its own, from a pooled `CancellationTokenSource` that it cancels when either its timer or the incoming token fires. The inner delegate always gets the most restrictive token. After each strategy completes, it restores the original token.
 
 ## Per-strategy behavior
 

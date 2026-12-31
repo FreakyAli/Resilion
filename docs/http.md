@@ -93,6 +93,54 @@ resolve singletons only.
 validated when the pipeline is first built, which happens when `IHttpClientFactory` constructs the
 handler chain, so a misconfiguration surfaces at `CreateClient` rather than on the first send.
 
+## From configuration
+
+Both standard handlers take an `IConfigurationSection`:
+
+```json
+{
+  "Resilience": {
+    "Api": {
+      "TotalRequestTimeout": { "Timeout": "00:01:00" },
+      "Retry": { "MaxRetryAttempts": 5, "Delay": { "Kind": "Exponential", "BaseDelay": "00:00:01" } },
+      "CircuitBreaker": { "BreakDuration": "00:00:30" },
+      "AttemptTimeout": { "Timeout": "00:00:05" },
+      "RequestReplay": "CloneRequest"
+    }
+  }
+}
+```
+
+```csharp
+services.AddHttpClient("api")
+    .AddStandardResilienceHandler(configuration.GetSection("Resilience:Api"));
+```
+
+The section's shape is `HttpStandardResilienceConfiguration`, or `HttpStandardHedgingConfiguration`
+for `AddStandardHedgingHandler`, which has `Hedging` in place of `Retry` and no `RequestReplay`.
+Both are in `Resilion.Http.Configuration` and are built from the strategy configuration classes in
+[configuration.md](configuration.md).
+
+- **Missing keys keep the HTTP defaults**, not the strategy classes' generic ones. Setting only
+  `Retry:MaxRetryAttempts` keeps the 2 second backoff and the 10% circuit breaker. A missing
+  section is the defaults throughout.
+- **Delegates survive.** The values are copied onto the options with `with` expressions, so the
+  transient-status predicate and `Retry-After` still apply.
+- **`TimeProvider` and `RateLimiter` are code-only**, and so are predicates and event handlers.
+  Add them with the overload that takes a `configure` delegate, which runs after the section:
+
+```csharp
+services.AddHttpClient("api").AddStandardResilienceHandler(
+    configuration.GetSection("Resilience:Api"),
+    o => o.Retry = o.Retry with { OnRetry = e => { log(e); return default; } });
+```
+
+- **No reload.** The section is read when the client's pipeline is built, and that pipeline is
+  cached. A changed value applies only once the pipeline is rebuilt.
+
+The binding notes in [configuration.md](configuration.md#binding-notes) apply here too, in
+particular: always write a `TimeSpan` in full, because `"5"` binds as five days.
+
 ## Rate limiting
 
 Off by default, which differs from `Microsoft.Extensions.Http.Resilience` 8.x (it enabled a
@@ -130,9 +178,41 @@ services.AddHttpClient("api").AddStandardHedgingHandler(o =>
 waits that long unless an earlier attempt finishes first, and `Timeout.InfiniteTimeSpan` runs them
 strictly in sequence.
 
-Two limits: every attempt targets the same URI — per-endpoint routing is not supported — and this
-handler **always clones the request**, so it always buffers the body in memory. Don't use it for
-large or streaming uploads.
+This handler **always clones the request**, so it always buffers the body in memory. Don't use it
+for large or streaming uploads.
+
+### Routing attempts to other endpoints
+
+By default every attempt targets the original URI. `RouteAttempt` chooses a URI per attempt, so a
+hedge can go to another replica or region:
+
+```csharp
+var replicas = new[] { "eu.api.test", "us.api.test" };
+
+services.AddHttpClient("api").AddStandardHedgingHandler(o =>
+{
+    o.Hedging = o.Hedging with { MaxHedgedAttempts = 3 };
+    o.RouteAttempt = args => args.AttemptNumber == 0
+        ? null
+        : new UriBuilder(args.Request.RequestUri!) { Host = replicas[args.AttemptNumber - 1] }.Uri;
+});
+```
+
+- **`AttemptNumber`** is 0 for the primary request, then 1, 2, … in the order attempts begin.
+  It counts every attempt the handler sends for one call, so a retry composed around hedging
+  continues the count.
+- **Return `null`** to keep the original URI, an absolute URI to go elsewhere, or a relative one to
+  resolve against the original.
+- **Replace the host rather than combining URIs.** `new Uri(replica, request.PathAndQuery)` is not
+  safe: a path that starts with `//` is read as a new host, so the request could choose where it
+  goes. `UriBuilder` keeps the path and query and sets only the host.
+- **Only the attempt's clone changes.** The caller's request keeps its URI, and the response's
+  `RequestMessage` is the caller's request as usual. Headers are copied as they are, including an
+  explicit `Host` header.
+- **A throwing function fails that attempt** like any other exception.
+- **The circuit breaker is shared** by all endpoints: failures on one count against all of them.
+- It also works when `AddStandardHedgingStrategies` is composed into `AddResilienceHandler`, and
+  under synchronous `Send` in sequential mode.
 
 ## Custom pipelines
 
@@ -300,5 +380,7 @@ Every inner handler must itself support `Send`; the default `HttpMessageHandler.
 
 ## Known limitations
 
-- **No per-endpoint hedging.** All hedged attempts target the same URI.
-- **No per-request configuration.** The pipeline is built once per client and cached.
+- **No per-endpoint circuit breakers.** `RouteAttempt` spreads attempts over endpoints, but one
+  circuit breaker covers them all.
+- **No per-request configuration.** The pipeline is built once per client and cached, and a
+  configuration section is not reloaded when it changes.

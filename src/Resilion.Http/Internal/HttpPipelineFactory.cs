@@ -51,14 +51,17 @@ internal static class HttpPipelineFactory
     {
         builder.TimeProvider = services.GetService<TimeProvider>() ?? TimeProvider.System;
 
-        if (configure is null)
+        // The handler needs RequestReplay, which only these options hold. Capture it from the very
+        // options this pipeline is built from and attach it to the pipeline, so the handler reads
+        // this pipeline's own mode — never a second evaluation of a configuration section that may
+        // have changed since, and a rebuilt pipeline carries its own snapshot.
+        var replay = HttpRequestReplay.ReuseRequest;
+        builder.AddStandardResilienceStrategies(options =>
         {
-            builder.AddStandardResilienceStrategies();
-        }
-        else
-        {
-            builder.AddStandardResilienceStrategies(options => configure(options, services));
-        }
+            configure?.Invoke(options, services);
+            replay = options.RequestReplay;
+        });
+        builder.ExtensionState = replay;
 
         // Do not touch builder.Name — the registry already set it to the pipeline key, which is
         // what makes the pipeline.name telemetry tag read "<client>/standard".
@@ -194,6 +197,11 @@ internal static class HttpPipelineFactory
 
         return WithTimeProvider(builder, options.TimeProvider, options, static (b, o) =>
         {
+            if (o.RouteAttempt is not null)
+            {
+                b.AddStrategy(new HttpAttemptRoutingStrategy(o.RouteAttempt));
+            }
+
             if (o.RateLimiter is not null)
             {
                 b.AddRateLimiter(o.RateLimiter);
@@ -207,47 +215,27 @@ internal static class HttpPipelineFactory
     }
 
     /// <summary>
-    /// Explains why the standard hedging pipeline built from <paramref name="options"/> cannot
-    /// serve a synchronous <c>HttpClient.Send</c>, or returns <see langword="null"/> when it can.
+    /// Why the standard hedging handler refuses a synchronous <c>HttpClient.Send</c> when its
+    /// pipeline cannot run synchronously.
     /// </summary>
     /// <remarks>
     /// Synchronous hedging is sequential-only: the core strategy runs one attempt after another
     /// and refuses parallel and latency modes, and any <c>HedgingDelayGenerator</c>, with an
-    /// <see cref="InvalidOperationException"/>. This mirrors that exact condition so the handler
-    /// can refuse first, with an HTTP-specific <see cref="NotSupportedException"/>, before the
-    /// rate limiter takes a permit or the body is buffered. Degrading to sequential instead was
-    /// rejected: a hedge that waits for the first attempt to finish is not a hedge, and the
-    /// caller would have no sign their latency protection had gone. Sequential mode itself is the
-    /// same on both paths, so it is allowed.
-    /// <para>
-    /// The core guard stays as the backstop should this check and the built pipeline ever
-    /// disagree — for instance a <c>configure</c> delegate that is not deterministic.
-    /// </para>
+    /// <see cref="InvalidOperationException"/> — even with a single attempt, where nothing would
+    /// overlap. The handler asks the built pipeline whether any of its strategies refuses its
+    /// synchronous path, rather than whether attempts may overlap, and refuses first, with an HTTP-specific <see cref="NotSupportedException"/>, before the rate limiter
+    /// takes a permit or the body is buffered. Degrading to sequential instead was rejected: a
+    /// hedge that waits for the first attempt to finish is not a hedge, and the caller would have
+    /// no sign their latency protection had gone. Sequential mode itself is the same on both
+    /// paths, so it is allowed.
     /// </remarks>
-    internal static string? SyncSendRefusal(HttpStandardHedgingOptions options)
-    {
-        var hedging = options.Hedging;
-        if (hedging is null
-            || (hedging.HedgingDelayGenerator is null
-                && hedging.HedgingDelay == System.Threading.Timeout.InfiniteTimeSpan))
-        {
-            // Null Hedging fails options validation when the pipeline is built; not this
-            // method's error to report.
-            return null;
-        }
-
-        var mode = hedging.HedgingDelayGenerator is not null
-            ? "a HedgingDelayGenerator is set"
-            : hedging.HedgingDelay == TimeSpan.Zero
-                ? "it is in parallel mode (Hedging.HedgingDelay = TimeSpan.Zero)"
-                : $"it is in latency mode (Hedging.HedgingDelay = {hedging.HedgingDelay})";
-
-        return "Synchronous HttpClient.Send is not supported by AddStandardHedgingHandler when " +
-            mode + ". Synchronous hedging can only run attempts one after another, which would " +
-            "silently remove the hedge. Use SendAsync / the async HttpClient methods, or set " +
-            "Hedging.HedgingDelay to Timeout.InfiniteTimeSpan with no HedgingDelayGenerator for " +
-            "sequential hedging, which Send supports.";
-    }
+    internal const string ConcurrentHedgingSyncSendRefusal =
+        "Synchronous HttpClient.Send is not supported by AddStandardHedgingHandler in parallel mode " +
+        "(Hedging.HedgingDelay = TimeSpan.Zero), latency mode (a positive Hedging.HedgingDelay, the " +
+        "default) or with a HedgingDelayGenerator. Synchronous hedging can only run attempts one " +
+        "after another, which would silently remove the hedge. Use SendAsync / the async HttpClient " +
+        "methods, or set Hedging.HedgingDelay to Timeout.InfiniteTimeSpan with no " +
+        "HedgingDelayGenerator for sequential hedging, which Send supports.";
 
     /// <summary>
     /// Runs <paramref name="add"/> with the builder's time provider temporarily set to

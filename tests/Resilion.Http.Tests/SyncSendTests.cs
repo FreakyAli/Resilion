@@ -426,6 +426,44 @@ public class SyncSendTests
     }
 
     [Fact]
+    public void Send_StandardHedging_SingleAttemptWithTheDefaultDelay_ThrowsNotSupported_BeforeBuffering()
+    {
+        // One attempt never overlaps, but the core sync path still refuses a finite delay, so the
+        // handler must refuse up front rather than buffer and then fail inside the pipeline.
+        var stub = StubHttpMessageHandler.WithStatuses(HttpStatusCode.OK);
+        var (provider, client) = TestClientFactory.Build(stub, b =>
+            b.AddStandardHedgingHandler(o => o.Hedging = o.Hedging with { MaxHedgedAttempts = 1 }));
+        using var scope = provider;
+
+        using var request = PostWith(new TrackingHttpContent("body"));
+        Assert.Throws<NotSupportedException>(() => Send(client, request));
+
+        Assert.Equal(0, stub.Sends);
+        Assert.Equal(0, ((TrackingHttpContent)request.Content!).Serializations);
+    }
+
+    [Fact]
+    public void Send_StandardHedging_SingleAttemptWithADelayGenerator_ThrowsNotSupported_BeforeBuffering()
+    {
+        var stub = StubHttpMessageHandler.WithStatuses(HttpStatusCode.OK);
+        var (provider, client) = TestClientFactory.Build(stub, b =>
+            b.AddStandardHedgingHandler(o => o.Hedging = o.Hedging with
+            {
+                MaxHedgedAttempts = 1,
+                HedgingDelay = Timeout.InfiniteTimeSpan,
+                HedgingDelayGenerator = _ => Timeout.InfiniteTimeSpan,
+            }));
+        using var scope = provider;
+
+        using var request = PostWith(new TrackingHttpContent("body"));
+        var ex = Assert.Throws<NotSupportedException>(() => Send(client, request));
+
+        Assert.Contains("HedgingDelayGenerator", ex.Message);
+        Assert.Equal(0, stub.Sends);
+        Assert.Equal(0, ((TrackingHttpContent)request.Content!).Serializations);
+    }
+
+    [Fact]
     public void Send_StandardHedging_SequentialMode_HedgesOneAttemptAfterAnother()
     {
         var (stub, contents) = TrackingStub(HttpStatusCode.InternalServerError, HttpStatusCode.OK);
@@ -450,10 +488,10 @@ public class SyncSendTests
     }
 
     [Fact]
-    public async Task Send_StandardHedging_RefusalCheck_RunsOnlyOnTheFirstSyncSend()
+    public async Task Send_StandardHedging_RefusalCheck_DoesNotRerunConfigure()
     {
-        // Working out the mode re-runs the caller's configure delegate. Async-only clients must
-        // not pay for that, and sync clients must pay once, not per request.
+        // The refusal is read from the built pipeline, so neither async nor sync sends run the
+        // caller's configure delegate again.
         var configureCalls = 0;
         var stub = StubHttpMessageHandler.WithStatuses(HttpStatusCode.OK);
         var (provider, client) = TestClientFactory.Build(stub, b =>
@@ -474,13 +512,33 @@ public class SyncSendTests
         {
         }
 
-        Assert.Equal(afterAsync + 1, Volatile.Read(ref configureCalls));
-
         using (Send(client))
         {
         }
 
-        Assert.Equal(afterAsync + 1, Volatile.Read(ref configureCalls));
+        Assert.Equal(afterAsync, Volatile.Read(ref configureCalls));
+    }
+
+    [Fact]
+    public void Send_StandardHedging_RefusalFollowsTheBuiltPipeline_NotLaterOptions()
+    {
+        // Built sequential; any later evaluation of the options would see latency mode, as a
+        // configuration section changed after the build would.
+        var configureCalls = 0;
+        var stub = StubHttpMessageHandler.WithStatuses(HttpStatusCode.OK);
+        var (provider, client) = TestClientFactory.Build(stub, b =>
+            b.AddStandardHedgingHandler(o => o.Hedging = o.Hedging with
+            {
+                HedgingDelay = Interlocked.Increment(ref configureCalls) == 1
+                    ? Timeout.InfiniteTimeSpan
+                    : TimeSpan.FromSeconds(2),
+            }));
+        using var scope = provider;
+
+        using var response = Send(client);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(1, stub.Sends);
     }
 
     [Fact]

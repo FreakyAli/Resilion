@@ -66,6 +66,9 @@ grep -c '^Resilion\.' src/Resilion/PublicAPI.Unshipped.txt
 # Shipped.txt is the released surface (through 1.0.1); Unshipped.txt holds only what was added
 # since. Expected 2026-12-30: 27 (the #45 telemetry API).
 grep -c '^Resilion\.' src/Resilion/PublicAPI.Shipped.txt      # expected 2026-12-30: 352
+grep -cE '^(static )?(Resilion|Microsoft)\.' src/Resilion.Http/PublicAPI.Unshipped.txt
+# Expected 2026-12-30: 34 (the #75 configuration classes and four handler overloads, and #74's
+# HttpRoutingArgs and RouteAttempt).
 # (was: Unshipped held 242 hand-written lines in a format the analyzer cannot parse, and
 #  Shipped.txt held only comments — so RS0016 fired 742 times and RS0017 508 times.)
 grep -vE '^(#nullable enable|((static|virtual|override|abstract|const) )?(Resilion|Microsoft\.Extensions\.DependencyInjection)\.)' src/*/PublicAPI.*.txt
@@ -123,9 +126,15 @@ grep -nE '^## \[' CHANGELOG.md
 ```bash
 # Is the timeout cancellation classification still token-read-based?  (future-plans #46)
 grep -n 'WasCancelledByTimeout' src/Resilion/Timeout/TimeoutStrategy.cs
-# Expected: four call sites and a single-read definition, `=> cause.WasTimeout`, plus the
-# CancellationCause type. (was: a
-# two-read `linkedCts.IsCancellationRequested && !userToken.IsCancellationRequested`.)
+# Expected 2026-12-30: four call sites and a single-read definition, `=> slot.WasTimeout`. The cause
+# is recorded by compare-and-swap in TimeoutSlot (future-plans #5 folded the CancellationCause type
+# into it). (was: a two-read `linkedCts.IsCancellationRequested && !userToken.IsCancellationRequested`.)
+
+# Can a late timer callback cancel a reused timeout?  (retired #5)
+grep -n 'elapsed < _timeout\|TryReset\|ThreadStatic' src/Resilion/Timeout/TimeoutSlot.cs
+# Expected 2026-12-30: the early-callback re-arm in OnTimer, TryReset in TryComplete, and the
+# per-thread slot. TimeoutSlotTests.LateCallbackFromAnEarlierArming_DoesNotCancelTheNextOne fails
+# without the first.
 
 # Does a typed/result mismatch throw, or silently skip?  (future-plans #60)
 grep -n 'WarnTypeMismatch\|throw TypeMismatch' src/Resilion/Internal/PipelineComponent.cs
@@ -191,10 +200,14 @@ grep -rn 'System.Threading.Lock\|NET9_0_OR_GREATER' src/ --include='*.cs' | grep
 # Expected 2026-11-30: net8.0 (singular), 0 hits for Lock/NET9. A hit means someone multi-targeted
 # without re-reading #54's numbers in benchmarks/results/README.md.
 
-# Coverage tooling  (future-plans #47)
-grep -n 'coverlet\|CodeCoverage\|TestingPlatformDotnetTestSupport' tests/Directory.Build.props
-# Expected 2026-11-30: TestingPlatformDotnetTestSupport only. coverlet.collector (a VSTest
-# collector, a verified silent no-op under MTP) was removed before 1.0.0; nothing replaces it yet.
+# Coverage tooling  (retired #47)
+grep -n 'PackageReference.*\(coverlet\|CodeCoverage\)\|TestingPlatformDotnetTestSupport' tests/Directory.Build.props
+# Expected 2026-12-31: TestingPlatformDotnetTestSupport and the Microsoft.Testing.Extensions.CodeCoverage
+# 17.14.2 package (the MTP 1.x line), and no coverlet package. A comment mentioning coverlet does
+# not match. CI's coverage job is in .github/workflows/test.yml.
+python3 -c "import xml.dom.minidom as m; m.parse('tests/Directory.Build.props')"
+# Expected: no output. A "--" inside an XML comment makes MSBuild drop the file without a parse
+# error, and every test project then fails restore with an empty TargetFramework (retired #47).
 
 # Test-dependency drift
 grep -rn 'TimeProvider.Testing' tests/
@@ -233,8 +246,8 @@ grep -niE 'grep (confirms|across)|confirmed via grep' docs/future-plans.md
 echo "entries: $(grep -c '^### [0-9]' docs/future-plans.md)  \
 status: $(grep -c '^\*\*Status:\*\*' docs/future-plans.md)  \
 verified: $(grep -c '^\*\*Verified:\*\*' docs/future-plans.md)"
-# Expected 2026-12-30: 4 / 4 / 4 (#5, #47, #74, #75). Since 1.0.0: #4, #9, #11, #27, #45, #48,
-# #54, #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #73 retired; #72–#75 filed.
+# Expected 2026-12-30: 0 / 0 / 0 — no open items. Since 1.0.0: #4, #5, #9, #11, #27, #45, #47, #48,
+# #54, #63, #64, #65, #66, #67, #68, #69, #70, #71, #72, #73, #74, #75 retired; #72–#75 filed.
 
 # No dangling item references anywhere in the docs. A reference resolves if it matches either an
 # active entry or a row in the Retired items table — pointing at a retired number is legitimate.

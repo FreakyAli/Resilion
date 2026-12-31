@@ -179,7 +179,7 @@ dotnet add package Resilion.Chaos
 | **Resilion** | Core library with all built-in strategies, metrics and spans | None |
 | **Resilion.Extensions** | DI registration, pipeline registry, reload, `IConfiguration` binding, `ILogger` bridge for telemetry | Microsoft.Extensions.DependencyInjection.Abstractions, Microsoft.Extensions.Logging.Abstractions, Microsoft.Extensions.Options |
 | **Resilion.RateLimiting** | Rate limiting strategy with multiple algorithms | System.Threading.RateLimiting |
-| **Resilion.Http** | `HttpClient` / `IHttpClientFactory` resilience handlers | Microsoft.Extensions.Http, Resilion.Extensions, Resilion.RateLimiting |
+| **Resilion.Http** | `HttpClient` / `IHttpClientFactory` resilience handlers, bindable from `IConfiguration` | Microsoft.Extensions.Http, Microsoft.Extensions.Configuration.Binder, Resilion.Extensions, Resilion.RateLimiting |
 | **Resilion.Chaos** | Fault, outcome, latency and behavior injection for resilience testing | None |
 
 ## Strategies
@@ -489,10 +489,10 @@ Measured on an Apple M4 Pro against Polly.Core 8.5.2, same pipeline shapes both 
 
 | Scenario | Resilion | Polly.Core | Notes |
 |----------|---------:|-----------:|-------|
-| Empty pipeline | 79 ns / 96 B | 59 ns / 0 B | The 96 B is the per-call wrapper around your delegate; Polly's happy path is allocation-free |
-| Single retry (happy path) | 126 ns / 120 B | 165 ns / 0 B | Resilion faster in wall-clock time despite allocating |
-| Composite (Timeout+Retry+CB+Timeout) | 498 ns / 832 B | 761 ns / 0 B | The realistic multi-strategy shape most apps run; most of the bytes are the two timeouts' cancellation machinery |
-| Same pipeline, **sync** execution | 56 ns / 120 B | — | Real sync path — no `Task` machinery |
+| Empty pipeline | 80 ns / 96 B | 69 ns / 0 B | The 96 B is the per-call wrapper around your delegate; Polly's happy path is allocation-free |
+| Single retry (happy path) | 128 ns / 120 B | 180 ns / 0 B | Resilion faster in wall-clock time despite allocating |
+| Composite (Timeout+Retry+CB+Timeout) | 395 ns / 192 B | 755 ns / 0 B | The realistic multi-strategy shape most apps run; timeouts reuse their cancellation source and timer |
+| Same pipeline, **sync** execution | 57 ns / 120 B | — | Real sync path — no `Task` machinery |
 
 These are zero-latency numbers: every call completes synchronously, which is where per-strategy
 allocation shows most. Under ~1 ms of simulated backend latency the picture reverses — through the
@@ -500,16 +500,20 @@ standard HTTP handlers, Resilion allocates 3.94 KB per in-flight call to Polly's
 faster (21.3 vs 23.3 μs/op at 64 in flight). See
 [benchmarks/results](benchmarks/results/README.md#under-realistic-latency-and-concurrently-future-plans-4).
 
-The composite figure includes the cost of race-free timeout cancellation classification: 32 B per
-timeout strategy, plus a `CancellationToken` registration whenever the token reaching that timeout
-can be cancelled. A timeout nested inside another timeout always sees a cancellable token, so the
-canonical total-plus-per-attempt shape above pays 144 B more than a version that misclassifies user
-cancellation as a timeout under a race. See [docs/tradeoffs.md](docs/tradeoffs.md).
+Those latency figures were measured before timeouts were pooled, so they include each timeout's
+cancellation source and timer; they have not been re-run since.
+
+The composite figure fell from 832 B to 192 B when timeouts started reusing their cancellation
+source and timer. A timeout still registers on the incoming token when it can be cancelled, which
+a timeout nested inside another always is. One behaviour comes with the reuse: a timeout's token is
+handed to later executions once its own has finished, so background work should not keep
+`context.CancellationToken`. See
+[docs/tradeoffs.md](docs/tradeoffs.md#a-pooled-timeout-token-outlives-its-execution).
 
 Resilion is faster wall-clock on the retry and composite shapes; on an empty pipeline Polly is
-faster (59 ns to Resilion's 79 ns). Resilion's remaining happy-path allocation is a fixed per-call
+faster (69 ns to Resilion's 80 ns). Resilion's remaining happy-path allocation is a fixed per-call
 cost — the wrapper around your delegate, plus what individual strategies need (a timeout's
-cancellation source and timer) — not a cost per strategy: on the pre-composed chain, the chain
+registration on a cancellable token, a rate limiter's lease) — not a cost per strategy: on the pre-composed chain, the chain
 itself allocates nothing per strategy ([docs/architecture.md](docs/architecture.md#per-call-pipeline-overhead-the-pre-composed-chain)).
 Some executions take the older closure path instead, which allocates per strategy: pipelines
 containing a custom strategy or composed with `AddPipeline`, and a caller-owned context once an

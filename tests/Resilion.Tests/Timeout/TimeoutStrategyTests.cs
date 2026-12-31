@@ -468,4 +468,159 @@ public class TimeoutStrategyTests
         var ex = await Assert.ThrowsAsync<TimeoutRejectedException>(() => task);
         Assert.IsAssignableFrom<OperationCanceledException>(ex.InnerException);
     }
+
+    // ──────────────────────────────────────────────────────────────────
+    // Timeout handling that throws is not handled again
+    // ──────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Async_OnTimeoutThrowsCancellation_RunsOnceAndPropagates()
+    {
+        var fakeTime = new FakeTimeProvider();
+        var calls = 0;
+        var pipeline = Pipeline.Create(b =>
+        {
+            b.TimeProvider = fakeTime;
+            b.AddTimeout(new TimeoutStrategyOptions
+            {
+                Timeout = TimeSpan.FromSeconds(5),
+                OnTimeout = _ =>
+                {
+                    calls++;
+                    throw new OperationCanceledException("handler");
+                },
+            });
+        });
+
+        var task = pipeline.ExecuteAsync(async ct =>
+        {
+            await Task.Delay(TimeSpan.FromMinutes(1), fakeTime, ct);
+            return 0;
+        }).AsTask();
+
+        fakeTime.Advance(TimeSpan.FromSeconds(6));
+
+        var ex = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+        Assert.Equal("handler", ex.Message);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public void Sync_OnTimeoutThrowsCancellation_RunsOnceAndPropagates()
+    {
+        var fakeTime = new FakeTimeProvider();
+        var calls = 0;
+        var pipeline = Pipeline.Create(b =>
+        {
+            b.TimeProvider = fakeTime;
+            b.AddTimeout(new TimeoutStrategyOptions
+            {
+                Timeout = TimeSpan.FromSeconds(5),
+                OnTimeout = _ =>
+                {
+                    calls++;
+                    throw new OperationCanceledException("handler");
+                },
+            });
+        });
+
+        var ex = Assert.ThrowsAny<OperationCanceledException>(() => pipeline.Execute(ct =>
+        {
+            fakeTime.Advance(TimeSpan.FromSeconds(6));
+            ct.ThrowIfCancellationRequested();
+            return 0;
+        }));
+
+        Assert.Equal("handler", ex.Message);
+        Assert.Equal(1, calls);
+    }
+
+    // ──────────────────────────────────────────────────────────────────
+    // Timer limits and setup failures
+    // ──────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Async_GeneratedTimeoutAboveTheTimerLimit_RunsWithNoTimeout()
+    {
+        var pipeline = Pipeline.Create(b => b.AddTimeout(new TimeoutStrategyOptions
+        {
+            TimeoutGenerator = _ => TimeSpan.MaxValue,
+        }));
+
+        var result = await pipeline.ExecuteAsync(ct =>
+        {
+            Assert.False(ct.CanBeCanceled);
+            return new ValueTask<string>("ok");
+        });
+
+        Assert.Equal("ok", result);
+    }
+
+    [Fact]
+    public void Sync_GeneratedTimeoutAboveTheTimerLimit_RunsWithNoTimeout()
+    {
+        var pipeline = Pipeline.Create(b => b.AddTimeout(new TimeoutStrategyOptions
+        {
+            TimeoutGenerator = _ => TimeSpan.FromDays(60),
+        }));
+
+        Assert.Equal("ok", pipeline.Execute(_ => "ok"));
+    }
+
+    [Fact]
+    public async Task Async_TimerThatFailsToStart_StillReleasesTheSlot()
+    {
+        var time = new ThrowingTimerProvider();
+        var pipeline = Pipeline.Create(b =>
+        {
+            b.TimeProvider = time;
+            b.AddTimeout(TimeSpan.FromSeconds(1));
+        });
+        using var cts = new CancellationTokenSource();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => pipeline.ExecuteAsync(_ => new ValueTask<int>(1), cts.Token).AsTask());
+
+        Assert.True(time.Timer!.Disposed);
+    }
+
+    [Fact]
+    public void Sync_TimerThatFailsToStart_StillReleasesTheSlot()
+    {
+        var time = new ThrowingTimerProvider();
+        var pipeline = Pipeline.Create(b =>
+        {
+            b.TimeProvider = time;
+            b.AddTimeout(TimeSpan.FromSeconds(1));
+        });
+        using var cts = new CancellationTokenSource();
+
+        Assert.Throws<InvalidOperationException>(() => pipeline.Execute(_ => 1, cts.Token));
+
+        Assert.True(time.Timer!.Disposed);
+    }
+
+    private sealed class ThrowingTimerProvider : TimeProvider
+    {
+        public ThrowingTimer? Timer { get; private set; }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+            => Timer = new ThrowingTimer();
+    }
+
+    private sealed class ThrowingTimer : ITimer
+    {
+        public bool Disposed { get; private set; }
+
+        public bool Change(TimeSpan dueTime, TimeSpan period)
+            => throw new InvalidOperationException("The timer cannot start.");
+
+        public void Dispose() => Disposed = true;
+
+        public ValueTask DisposeAsync()
+        {
+            Dispose();
+            return default;
+        }
+    }
 }

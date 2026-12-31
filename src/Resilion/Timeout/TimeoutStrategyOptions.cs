@@ -30,6 +30,10 @@ public sealed record TimeoutStrategyOptions
     /// Gets an optional delegate that computes the timeout duration dynamically per execution.
     /// When set, <see cref="Timeout"/> is ignored.
     /// </summary>
+    /// <remarks>
+    /// A value longer than a timer can hold (about 49.7 days) is treated as
+    /// <see cref="System.Threading.Timeout.InfiniteTimeSpan"/>: the operation runs with no timeout.
+    /// </remarks>
     public Func<TimeoutGeneratorArgs, TimeSpan>? TimeoutGenerator { get; init; }
 
     /// <summary>

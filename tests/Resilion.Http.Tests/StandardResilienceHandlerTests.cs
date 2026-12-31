@@ -283,9 +283,9 @@ public class StandardResilienceHandlerTests
             await client.GetAsync(Endpoint);
         }
 
-        // The pipeline is cached, so options are materialised once — but note the handler resolves
-        // RequestReplay separately, so this asserts "small constant", not literally one.
-        Assert.True(invocations <= 2, $"configure ran {invocations} times");
+        // The pipeline is cached, so options are materialised once, and the handler reads
+        // RequestReplay from that pipeline rather than running the delegate again.
+        Assert.Equal(1, invocations);
     }
 
     [Fact]

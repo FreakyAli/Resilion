@@ -104,6 +104,66 @@ jobs:
           fail-on-error: false
           token: ${{ secrets.GITHUB_TOKEN }}
 
+  # Code coverage (future-plans #47). One leg is enough: coverage measures the tests, not the
+  # runtime. Each test project writes its own Cobertura report through
+  # Microsoft.Testing.Extensions.CodeCoverage (tests/Directory.Build.props); dotnet-coverage then
+  # merges them. The merge is managed code only, so it needs no profiler on the runner.
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Build Solution
+        run: dotnet build --configuration Release
+
+      - name: Run Unit Tests with coverage
+        run: >
+          dotnet test --configuration Release --no-build --
+          --coverage --coverage-output-format cobertura --coverage-output coverage.cobertura.xml
+
+      - name: Merge coverage reports
+        run: |
+          set -eu
+          dotnet tool install --tool-path .tools dotnet-coverage --version 18.12.0
+          reports=$(find tests -path '*TestResults*' -name coverage.cobertura.xml)
+          echo "$reports"
+          [ "$(echo "$reports" | wc -l)" -eq 4 ] || { echo "expected 4 reports"; exit 1; }
+          .tools/dotnet-coverage merge --output-format cobertura --output coverage.cobertura.xml $reports
+
+      - name: Check the report is real
+        # The VSTest collector this replaced produced no report and no error. A report with no
+        # packages claims line-rate="1", so check for packages, not just the rate.
+        run: |
+          set -eu
+          grep -q '<package ' coverage.cobertura.xml || { echo "no packages in report"; exit 1; }
+          rate=$(grep -o '<coverage line-rate="[^"]*"' coverage.cobertura.xml | grep -o '[0-9.]*')
+          echo "line-rate: $rate"
+          awk -v r="$rate" 'BEGIN { exit !(r > 0) }' || { echo "line-rate is 0"; exit 1; }
+          {
+            echo "### Coverage"
+            echo
+            echo "| Package | Line | Branch |"
+            echo "|---|---|---|"
+            grep -o '<package line-rate="[^"]*" branch-rate="[^"]*" complexity="[^"]*" name="[^"]*"' coverage.cobertura.xml \
+              | sed -E 's/.*line-rate="([^"]*)" branch-rate="([^"]*)".*name="([^"]*)"/\3 \1 \2/' \
+              | awk '{ printf "| %s | %.1f%% | %.1f%% |\n", $1, $2 * 100, $3 * 100 }'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ github.run_id }}
+          path: coverage.cobertura.xml
+          retention-days: 14
+
   # Verifies the IsAotCompatible=true claim in src/Directory.Build.props actually holds —
   # an unverified AOT claim is worse than no claim (see future-plans.md). Publishes the
   # samples project (the most representative consumer surface: DI, typed pipelines, every

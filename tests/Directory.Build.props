@@ -19,6 +19,12 @@
   <ItemGroup>
     <PackageReference Include="xunit.v3" Version="3.2.2" />
     <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" Version="1.9.1" />
+    <!-- Coverage for Microsoft.Testing.Platform, switched on by test.yml's coverage job.
+         coverlet.collector is a VSTest data collector and silently does nothing here. 17.14.x is
+         the line built for MTP 1.x, which xunit.v3 3.x runs on; 18.x needs MTP 2. Verified on
+         SDKs 8.0.404, 9.0.101, 10.0.100 and 11.0.101 (future-plans #47). No double hyphen in
+         this comment: it is invalid XML, and MSBuild then drops the file without saying so. -->
+    <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" Version="17.14.2" />
     <!-- Shared by all three test projects. Kept here rather than per-project because it had
          drifted to two different versions, which meant the fake clock under test was not the
          same one everywhere. -->

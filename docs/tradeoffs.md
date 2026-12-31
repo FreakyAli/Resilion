@@ -52,39 +52,40 @@ of the fix is the next entry below; see `CHANGELOG.md`.
 
 ---
 
-## Timeout pays an allocation for race-free cancellation classification
+## ~~Timeout pays an allocation for race-free cancellation classification~~ — FIXED
 
-Each Timeout execution allocates a small object recording *which* cause cancelled its linked token
-first, and — when the incoming token can be cancelled — one `CancellationToken` registration.
+The per-execution `CancellationCause` object is gone. Since future-plans #5 the cause is a field of
+the pooled timeout slot, set by compare-and-swap exactly as before, so classification stays
+race-free and a timeout-only pipeline's happy path allocates 120 B instead of 320 B. A cancellable
+caller token still costs one registration. The new tradeoff that pooling brings is the next entry.
 
-Measured on an Apple M4 Pro, `ShortRun`, `net8.0`:
+**Location:** [TimeoutSlot.cs](../src/Resilion/Timeout/TimeoutSlot.cs)
 
-| Shape | Before | After |
-|-------|-------:|------:|
-| Timeout alone (non-cancellable caller token) | 360 B | 392 B |
-| Timeout → Retry → CB → Timeout | 976 B | 1120 B |
+---
 
-The composite grows by 144 B rather than 64 B because the outer Timeout replaces the context token
-with its own linked token, so the **inner** Timeout sees a cancellable token and takes the
-registration as well. The canonical recommended pipeline has exactly that shape.
+## A pooled timeout token outlives its execution
 
-**Why it's acceptable:** the alternative is what shipped before — reading
-`linkedCts.IsCancellationRequested && !userToken.IsCancellationRequested` as two separate reads, so
-a user cancellation landing between them is reported as `TimeoutRejectedException` instead of
-`OperationCanceledException`. Callers branch on that distinction to decide whether to retry, so
-getting it wrong turns a deliberate shutdown into a retry storm. 144 B on a path that is protecting
-real I/O is a good trade for an exception type that is always correct.
+With `TimeProvider.System`, the timeout strategy reuses its `CancellationTokenSource`; with any
+other provider, including `FakeTimeProvider`, it does not. When an execution ends without timing
+out, the source is reset with `TryReset()` and handed to a later execution, so the token the
+callback saw as `context.CancellationToken` is the same instance a later, unrelated execution
+uses.
 
-**Watch for:** if you run a timeout-heavy pipeline at very high throughput with no I/O, this is the
-one allocation added in 1.0.
+Code that keeps that token after the pipeline has returned therefore observes the later
+execution's state. Fire-and-forget work started inside the callback with the context's token can
+be cancelled when some other call times out. Registrations made before the reset are dropped by
+`TryReset()` and never run; one made afterwards on a kept token belongs to whichever execution
+holds the source by then. Before pooling, a kept token went quiet instead: its source was
+disposed and never cancelled.
 
-One alternative is *worth measuring* but is not known to be cheaper: cancel a dedicated timer-only
-`CancellationTokenSource` and link *that* together with the caller's token, so "was it the timeout?"
-becomes a single read of a source only the timer can touch. That removes this object and the
-registration, but `CreateLinkedTokenSource` over two tokens registers on both, so it trades one
-registration for two plus an extra source. Benchmark it before assuming it wins.
+**Why it's acceptable:** the token is scoped to the execution, and work meant to outlive it should
+not use it; that work was already unprotected by the timeout once the pipeline returned. In exchange
+every timeout that does not fire allocates 200 B less and runs 16–27% faster single-threaded.
 
-**Location:** [TimeoutStrategy.cs](../src/Resilion/Timeout/TimeoutStrategy.cs) — `CancellationCause`
+**Watch for:** background work started from a pipeline callback. Give it its own token, or
+`CancellationToken.None`, not `context.CancellationToken`.
+
+**Location:** [TimeoutSlot.cs](../src/Resilion/Timeout/TimeoutSlot.cs)
 
 ---
 

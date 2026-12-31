@@ -20,20 +20,22 @@ Full per-class output (including method docs) is in the sibling `.md` files in t
 | Benchmark | Mean | Allocated |
 |-----------|-----:|----------:|
 | Direct call (no pipeline) | ~0 ns | 0 B |
-| Resilion — empty pipeline | 79 ns | 96 B |
-| Polly — empty pipeline | 59 ns | 0 B |
-| Resilion — single retry | 126 ns | 120 B |
-| Polly — single retry | 165 ns | 0 B |
-| Resilion — composite (Timeout+Retry+CB+Timeout) | 498 ns | 832 B |
-| Polly — composite (same shape) | 761 ns | 0 B |
-| Resilion — single retry, **sync** | 56 ns | 120 B |
+| Resilion — empty pipeline | 80 ns | 96 B |
+| Polly — empty pipeline | 69 ns | 0 B |
+| Resilion — single retry | 128 ns | 120 B |
+| Polly — single retry | 180 ns | 0 B |
+| Resilion — composite (Timeout+Retry+CB+Timeout) | 395 ns | 192 B |
+| Polly — composite (same shape) | 755 ns | 0 B |
+| Resilion — single retry, **sync** | 57 ns | 120 B |
 
-Re-measured 2026-11-30 with `--job medium` after future-plans #4 (see
+Re-measured 2026-12-30 with `--job medium` after future-plans #5 pooled the timeout's cancellation
+source and timer; the composite was 498 ns / 832 B on 2026-11-30, after #4 (see
 [Pre-composed chain](#pre-composed-chain-future-plans-4) below). Resilion's happy-path allocation is
 non-zero (Polly.Core's is zero here). Its wall-clock time is lower on the retry and composite
-shapes, and higher on the empty pipeline (79 ns against 59 ns). What it allocates is per call, not per strategy: the wrapper around your delegate,
-and what individual strategies need — most of the composite's 832 B is its two timeouts'
-cancellation machinery (see [Timeout allocation](#timeout-allocation-future-plans-5)).
+shapes, and higher on the empty pipeline (80 ns against 69 ns). What it allocates is per call, not
+per strategy: the wrapper around your delegate, and what individual strategies need, such as the
+inner timeout's registration on the outer timeout's token (see
+[Timeout allocation](#timeout-allocation-future-plans-5)).
 
 **History, before #4.** The composite figure once moved from 393 ns / 976 B to 476 ns / 1120 B. Two
 things changed, and it is worth separating them:
@@ -239,16 +241,34 @@ does not pay it.
 
 ## Timeout allocation (future-plans #5)
 
-`TimeoutAllocationBenchmarks`, `--job medium`, net8.0:
+`TimeoutAllocationBenchmarks`, `--job medium`, net8.0, Apple M4 Pro (14 cores), 2026-12-30.
+Before is the unmodified strategy and after the pooled one, run back to back in one session:
 
-| Benchmark | Mean | Allocated |
-|-----------|-----:|----------:|
-| Empty pipeline | 88 ns | 96 B |
-| Timeout, happy path (never fires) | 187 ns | 392 B |
-| Timeout fires | 1.36 ms | 2,213 B |
-| `CancellationTokenSource` + `ITimer` alone | 42 ns | 168 B |
+| Benchmark | Before | After |
+|-----------|-------:|------:|
+| Empty pipeline | 79 ns, 96 B | 77 ns, 96 B |
+| Timeout, happy path (never fires) | 193 ns, 320 B | 162 ns, 120 B |
+| Timeout, happy path, sync `Execute` | 132 ns, 320 B | 96 ns, 120 B |
+| Timeout, happy path, every core at once | 264 ns, 321 B | 255 ns, 121 B |
+| Timeout fires | 1.34 ms ± 26 µs, 2,141 B | 1.37 ms ± 13 µs, 2,149 B |
+| `CancellationTokenSource` + `ITimer` alone | 42 ns, 168 B | 43 ns, 168 B |
 
-The CTS + timer pair is **43%** of a timeout-only pipeline's bytes on the happy path (168 of 392).
+The decision rule, fixed before measuring, was: the pair must be over 25% of a timeout-only
+pipeline's bytes, and pooling must remove at least 20% with no wall-clock regression. The pair
+was **52%** of the happy path's 320 B (it had been 43% of 392 B before the pre-composed chain);
+pooling removes **62%**, and every happy-path time improved. The firing path cannot reuse a
+cancelled source, so it is unchanged within noise. The parallel row is per operation, 4,096
+operations spread over all cores.
+
+Two versions failed the rule before this one, measured the same way:
+
+- **Disarming the timer when the execution completes** cost a timer-queue operation per call: sync
+  113 → 173 ns. The timer is now left armed; a callback that finds the slot idle does nothing.
+- **One shared fast slot** made every core contend on it: 262 → 275 ns on the parallel row, with
+  non-overlapping intervals. Each thread now keeps its own slot, with a shared array behind it.
+
+The pooled version's safety argument and its one behaviour change are in
+[tradeoffs.md](../../docs/tradeoffs.md#a-pooled-timeout-token-outlives-its-execution).
 
 ## Lock primitive (future-plans #54 — rejected)
 

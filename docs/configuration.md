@@ -154,7 +154,15 @@ That is well-defined: a one-minute constant delay, capped at ten seconds.
   binder (`<EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>`), which
   these DTOs are shaped for: plain POCOs, parameterless constructors, settable properties.
 - **No new package dependency.** The DTOs are plain classes; your own
-  `Microsoft.Extensions.Options.ConfigurationExtensions` does the binding.
+  `Microsoft.Extensions.Options.ConfigurationExtensions` does the binding. The exception is
+  `Resilion.Http`, whose handler overloads bind a section themselves and so reference
+  `Microsoft.Extensions.Configuration.Binder`.
+
+## The standard HTTP handlers
+
+`AddStandardResilienceHandler` and `AddStandardHedgingHandler` take an `IConfigurationSection`
+directly. Their sections are composed of the classes above, with the HTTP defaults rather than
+the generic ones. See [http.md](http.md#from-configuration).
 
 ## What is not supported, and why
 
@@ -178,5 +186,6 @@ are — timeouts, attempt counts, thresholds, durations. The pipeline's *shape* 
 ## See also
 
 - [retry.md](retry.md) — the retry strategy and `RetryDelay` in full
+- [http.md](http.md#from-configuration) — binding the standard HTTP handlers
 - [dynamic-reload.md](dynamic-reload.md) — rebuilding a pipeline when configuration changes
 - [comparison-with-polly.md](comparison-with-polly.md) — why `RetryDelay` is a closed union
