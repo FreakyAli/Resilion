@@ -47,26 +47,30 @@ internal sealed class TimeoutStrategy : Strategy
 
         var previousToken = context.CancellationToken;
         var slot = _pool.Rent();
-        slot.MarkArmed(timeout);
 
-        // Only pay for the registration when the caller's token can actually be cancelled. For a
-        // default CancellationToken — the common case — nothing but the timer can cancel the
-        // slot's token, so the cause is unambiguous without it. Registered after arming and
-        // before the timer starts, so an already-cancelled caller token is recorded as the
-        // caller's cancellation at once, however short the timeout.
         CancellationTokenRegistration userRegistration = default;
-        if (previousToken.CanBeCanceled)
-        {
-            userRegistration = previousToken.Register(
-                static state => ((TimeoutSlot)state!).CancelByUser(),
-                slot,
-                useSynchronizationContext: false);
-        }
-
-        slot.StartTimer();
-
         try
         {
+            // A token already cancelled is recorded as the caller's cancellation while arming,
+            // before any timer callback can claim the slot, however short the timeout.
+            slot.MarkArmed(timeout, previousToken.IsCancellationRequested);
+
+            // Only pay for the registration when the caller's token can actually be cancelled. For
+            // a default CancellationToken — the common case — nothing but the timer can cancel the
+            // slot's token, so the cause is unambiguous without it. Registered after arming and
+            // before the timer starts. Arming, registration and the timer all run inside the try, so
+            // one that throws — a custom TimeProvider's, say — still releases the registration and
+            // the slot.
+            if (previousToken.CanBeCanceled)
+            {
+                userRegistration = previousToken.Register(
+                    static state => ((TimeoutSlot)state!).CancelByUser(),
+                    slot,
+                    useSynchronizationContext: false);
+            }
+
+            slot.StartTimer();
+
             context.CancellationToken = slot.Token;
 
             // Only the callback runs inside the catch. Timeout handling runs after it, so an
@@ -126,26 +130,30 @@ internal sealed class TimeoutStrategy : Strategy
 
         var previousToken = context.CancellationToken;
         var slot = _pool.Rent();
-        slot.MarkArmed(timeout);
 
-        // Only pay for the registration when the caller's token can actually be cancelled. For a
-        // default CancellationToken — the common case — nothing but the timer can cancel the
-        // slot's token, so the cause is unambiguous without it. Registered after arming and
-        // before the timer starts, so an already-cancelled caller token is recorded as the
-        // caller's cancellation at once, however short the timeout.
         CancellationTokenRegistration userRegistration = default;
-        if (previousToken.CanBeCanceled)
-        {
-            userRegistration = previousToken.Register(
-                static state => ((TimeoutSlot)state!).CancelByUser(),
-                slot,
-                useSynchronizationContext: false);
-        }
-
-        slot.StartTimer();
-
         try
         {
+            // A token already cancelled is recorded as the caller's cancellation while arming,
+            // before any timer callback can claim the slot, however short the timeout.
+            slot.MarkArmed(timeout, previousToken.IsCancellationRequested);
+
+            // Only pay for the registration when the caller's token can actually be cancelled. For
+            // a default CancellationToken — the common case — nothing but the timer can cancel the
+            // slot's token, so the cause is unambiguous without it. Registered after arming and
+            // before the timer starts. Arming, registration and the timer all run inside the try, so
+            // one that throws — a custom TimeProvider's, say — still releases the registration and
+            // the slot.
+            if (previousToken.CanBeCanceled)
+            {
+                userRegistration = previousToken.Register(
+                    static state => ((TimeoutSlot)state!).CancelByUser(),
+                    slot,
+                    useSynchronizationContext: false);
+            }
+
+            slot.StartTimer();
+
             context.CancellationToken = slot.Token;
 
             // Only the callback runs inside the catch; see the async path.
@@ -188,11 +196,19 @@ internal sealed class TimeoutStrategy : Strategy
         }
     }
 
+    /// <summary>
+    /// The longest duration a timer accepts: <c>uint.MaxValue - 1</c> milliseconds, about 49.7 days.
+    /// </summary>
+    private static readonly TimeSpan MaxTimerDuration = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+
     private TimeSpan ResolveTimeout(ResilienceContext context)
     {
         if (_options.TimeoutGenerator is not null)
         {
-            return _options.TimeoutGenerator(new TimeoutGeneratorArgs(context));
+            // Checked before a slot is rented or armed: a timer would reject a longer duration
+            // only once armed. A timeout that long cannot fire in practice, so it means none.
+            var generated = _options.TimeoutGenerator(new TimeoutGeneratorArgs(context));
+            return generated > MaxTimerDuration ? System.Threading.Timeout.InfiniteTimeSpan : generated;
         }
 
         return _options.Timeout;

@@ -48,6 +48,23 @@ public class TimeoutSlotTests
     }
 
     [Fact]
+    public void CallerAlreadyCancelled_WinsOverALateCallbackBeforeTheRegistrationRuns()
+    {
+        var (time, pool) = Create();
+        using var _ = pool;
+        var slot = new TimeoutSlot(time, pool, reusable: true);
+
+        slot.MarkArmed(TimeSpan.Zero, callerCancelled: true);
+
+        // A late callback from an earlier arming, finding this zero timeout already elapsed.
+        slot.OnTimer();
+
+        Assert.True(slot.Token.IsCancellationRequested);
+        Assert.False(slot.WasTimeout);
+        Assert.False(slot.TryComplete());
+    }
+
+    [Fact]
     public void CallbackOnAnIdleSlot_DoesNothing()
     {
         var (time, pool) = Create();

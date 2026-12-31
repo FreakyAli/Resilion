@@ -426,6 +426,44 @@ public class SyncSendTests
     }
 
     [Fact]
+    public void Send_StandardHedging_SingleAttemptWithTheDefaultDelay_ThrowsNotSupported_BeforeBuffering()
+    {
+        // One attempt never overlaps, but the core sync path still refuses a finite delay, so the
+        // handler must refuse up front rather than buffer and then fail inside the pipeline.
+        var stub = StubHttpMessageHandler.WithStatuses(HttpStatusCode.OK);
+        var (provider, client) = TestClientFactory.Build(stub, b =>
+            b.AddStandardHedgingHandler(o => o.Hedging = o.Hedging with { MaxHedgedAttempts = 1 }));
+        using var scope = provider;
+
+        using var request = PostWith(new TrackingHttpContent("body"));
+        Assert.Throws<NotSupportedException>(() => Send(client, request));
+
+        Assert.Equal(0, stub.Sends);
+        Assert.Equal(0, ((TrackingHttpContent)request.Content!).Serializations);
+    }
+
+    [Fact]
+    public void Send_StandardHedging_SingleAttemptWithADelayGenerator_ThrowsNotSupported_BeforeBuffering()
+    {
+        var stub = StubHttpMessageHandler.WithStatuses(HttpStatusCode.OK);
+        var (provider, client) = TestClientFactory.Build(stub, b =>
+            b.AddStandardHedgingHandler(o => o.Hedging = o.Hedging with
+            {
+                MaxHedgedAttempts = 1,
+                HedgingDelay = Timeout.InfiniteTimeSpan,
+                HedgingDelayGenerator = _ => Timeout.InfiniteTimeSpan,
+            }));
+        using var scope = provider;
+
+        using var request = PostWith(new TrackingHttpContent("body"));
+        var ex = Assert.Throws<NotSupportedException>(() => Send(client, request));
+
+        Assert.Contains("HedgingDelayGenerator", ex.Message);
+        Assert.Equal(0, stub.Sends);
+        Assert.Equal(0, ((TrackingHttpContent)request.Content!).Serializations);
+    }
+
+    [Fact]
     public void Send_StandardHedging_SequentialMode_HedgesOneAttemptAfterAnother()
     {
         var (stub, contents) = TrackingStub(HttpStatusCode.InternalServerError, HttpStatusCode.OK);

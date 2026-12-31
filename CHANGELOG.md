@@ -57,6 +57,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cancelled by another execution's timeout. Pooled timers do not capture the execution context of
   the call that created them
 
+### Fixed
+
+- **`AddStandardHedgingHandler` refuses `HttpClient.Send` up front for single-attempt hedging**
+  with a finite delay or a `HedgingDelayGenerator`, before buffering the body, instead of failing
+  inside the pipeline
+- **The standard handler's `RequestReplay` comes from the pipeline it runs**, captured when that
+  pipeline was built, so a configuration section changed later cannot make them disagree
+- **A `TimeoutGenerator` value above the timer limit (about 49.7 days) means no timeout** instead
+  of throwing. A timer that fails to start now still releases the timeout's caller-token
+  registration and slot, and a caller token already cancelled always surfaces as cancellation,
+  never as a timeout
+
 ## [1.0.1] - 2026-12-12
 
 ### Added

@@ -19,6 +19,14 @@ internal sealed class HedgingStrategy<TResult> : Strategy<TResult>
                 || _options.HedgingDelay != System.Threading.Timeout.InfiniteTimeSpan);
 
     /// <summary>
+    /// The synchronous path runs attempts one after another, so it refuses every configuration
+    /// that is not sequential — even with a single attempt, where nothing would overlap.
+    /// </summary>
+    internal override bool RequiresAsyncExecution
+        => _options.HedgingDelayGenerator is not null
+            || _options.HedgingDelay != System.Threading.Timeout.InfiniteTimeSpan;
+
+    /// <summary>
     /// Hedging invokes its callback with per-attempt contexts, which it prepares itself and on
     /// which it copies <see cref="ResilienceContext.ChainTerminal"/> — so it is safe for the
     /// pre-composed chain.
@@ -181,8 +189,7 @@ internal sealed class HedgingStrategy<TResult> : Strategy<TResult>
         // Hedging's entire value proposition is running attempts concurrently. The sync path
         // can only ever run sequentially — silently degrading parallel/latency hedging to
         // sequential would give the caller zero indication their hedging isn't actually hedging.
-        if (_options.HedgingDelayGenerator is not null
-            || _options.HedgingDelay != System.Threading.Timeout.InfiniteTimeSpan)
+        if (RequiresAsyncExecution)
         {
             throw new InvalidOperationException(
                 "Parallel and latency hedging modes require async execution, and a " +

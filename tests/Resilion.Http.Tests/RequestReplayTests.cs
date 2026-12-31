@@ -92,6 +92,33 @@ public class RequestReplayTests
     }
 
     [Fact]
+    public async Task Async_StandardHandler_UsesTheReplayModeTheBuiltPipelineSaw()
+    {
+        // Built with CloneRequest; any later evaluation of the options would see ReuseRequest, as
+        // a configuration section changed after the build would.
+        var configureCalls = 0;
+        var stub = StubHttpMessageHandler.WithStatuses(
+            HttpStatusCode.InternalServerError, HttpStatusCode.OK);
+
+        var (provider, client) = TestClientFactory.Build(stub, b =>
+            b.AddStandardResilienceHandler(o =>
+            {
+                o.RequestReplay = Interlocked.Increment(ref configureCalls) == 1
+                    ? HttpRequestReplay.CloneRequest
+                    : HttpRequestReplay.ReuseRequest;
+                o.Retry = o.Retry with { Delay = RetryDelay.None };
+            }));
+        using var scope = provider;
+
+        using var original = PostWith(new StringContent("body"));
+        using var response = await client.SendAsync(original, HttpCompletionOption.ResponseHeadersRead);
+
+        Assert.Equal(2, stub.Requests.Count);
+        Assert.All(stub.Requests, r => Assert.NotSame(original, r));
+        Assert.Equal(1, Volatile.Read(ref configureCalls));
+    }
+
+    [Fact]
     public async Task Async_CloneRequest_BuffersTheCallersContentExactlyOnce()
     {
         var stub = StubHttpMessageHandler.WithStatuses(

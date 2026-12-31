@@ -38,10 +38,23 @@ public sealed class Pipeline<TResult> : IDisposable, IAsyncDisposable
     /// </remarks>
     public bool MayRunAttemptsConcurrently { get; }
 
+    /// <summary>
+    /// Whether some strategy in this pipeline refuses synchronous execution as configured, so
+    /// <c>Execute</c> would throw once it reached that strategy. Fixed when the pipeline is built.
+    /// </summary>
+    internal bool RequiresAsyncExecution { get; }
+
+    /// <summary>
+    /// State an extension package attached to the builder this pipeline was built from — see
+    /// <see cref="PipelineBuilder{TResult}.ExtensionState"/>.
+    /// </summary>
+    internal object? ExtensionState { get; init; }
+
     internal Pipeline(PipelineComponent component, ResilienceContextPool? pool = null, string? name = null, PipelineTelemetry? telemetry = null)
     {
         _component = component;
         MayRunAttemptsConcurrently = component.MayRunAttemptsConcurrently;
+        RequiresAsyncExecution = component.RequiresAsyncExecution;
         _pool = pool ?? ResilienceContextPool.Shared;
         _name = name;
         _telemetry = telemetry;

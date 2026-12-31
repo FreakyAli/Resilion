@@ -193,6 +193,13 @@ public sealed class PipelineBuilder<TResult> : PipelineBuilderBase
     private readonly List<StrategyType> _strategyTypes = [];
 
     /// <summary>
+    /// State an extension package records while configuring, carried onto the built pipeline as
+    /// <see cref="Pipeline{TResult}.ExtensionState"/>, so it stays tied to that pipeline instance
+    /// across rebuilds instead of being worked out again from options that may have changed.
+    /// </summary>
+    internal object? ExtensionState { get; set; }
+
+    /// <summary>
     /// Adds a non-generic strategy (e.g., Timeout, RateLimiter) to the typed pipeline.
     /// </summary>
     public PipelineBuilder<TResult> AddStrategy(Strategy strategy)
@@ -290,8 +297,11 @@ public sealed class PipelineBuilder<TResult> : PipelineBuilderBase
         if (_componentFactories.Count == 0)
         {
             var emptyTelemetry = PipelineTelemetry.Create(TelemetryOptions);
-            return Name is not null || emptyTelemetry is not null
+            return Name is not null || emptyTelemetry is not null || ExtensionState is not null
                 ? new Pipeline<TResult>(PipelineComponent.Empty, name: Name, telemetry: emptyTelemetry)
+                {
+                    ExtensionState = ExtensionState,
+                }
                 : Pipeline<TResult>.Empty;
         }
 
@@ -306,7 +316,10 @@ public sealed class PipelineBuilder<TResult> : PipelineBuilderBase
             component = _componentFactories[i](component);
         }
 
-        return new Pipeline<TResult>(component, name: Name, telemetry: PipelineTelemetry.Create(TelemetryOptions));
+        return new Pipeline<TResult>(component, name: Name, telemetry: PipelineTelemetry.Create(TelemetryOptions))
+        {
+            ExtensionState = ExtensionState,
+        };
     }
 }
 
@@ -359,6 +372,9 @@ internal sealed class DelegatingComponent : PipelineComponent
 
     internal override bool MayRunAttemptsConcurrently
         => _inner.MayRunAttemptsConcurrently || _next.MayRunAttemptsConcurrently;
+
+    internal override bool RequiresAsyncExecution
+        => _inner.RequiresAsyncExecution || _next.RequiresAsyncExecution;
 
     // A composed pipeline's components are shared with that pipeline's own standalone use, so
     // they cannot assume the terminal in the slot is theirs. The nested segment, and everything

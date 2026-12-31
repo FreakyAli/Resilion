@@ -70,6 +70,12 @@ internal abstract class PipelineComponent : IDisposable, IAsyncDisposable
     /// </summary>
     internal virtual bool MayRunAttemptsConcurrently => false;
 
+    /// <summary>
+    /// Whether any strategy in this chain refuses its synchronous path as configured. False for
+    /// the empty terminal component.
+    /// </summary>
+    internal virtual bool RequiresAsyncExecution => false;
+
     public virtual void Dispose()
     {
     }
@@ -121,6 +127,9 @@ internal sealed class StrategyComponent : PipelineComponent
 
     internal override bool MayRunAttemptsConcurrently
         => _strategy.MayInvokeCallbackConcurrently || _next.MayRunAttemptsConcurrently;
+
+    internal override bool RequiresAsyncExecution
+        => _strategy.RequiresAsyncExecution || _next.RequiresAsyncExecution;
 
     // The cached "next" delegates. The strategy is non-generic, so one component serves every
     // result type; each slot holds the delegate for the result type used last. A pipeline
@@ -245,6 +254,9 @@ internal sealed class TypedStrategyComponent<TStrategyResult> : PipelineComponen
 
     internal override bool MayRunAttemptsConcurrently
         => _strategy.MayInvokeCallbackConcurrently || _next.MayRunAttemptsConcurrently;
+
+    internal override bool RequiresAsyncExecution
+        => _strategy.RequiresAsyncExecution || _next.RequiresAsyncExecution;
 
     internal override ValueTask<Outcome<TResult>> ExecuteChainAsync<TResult>(ResilienceContext context)
     {

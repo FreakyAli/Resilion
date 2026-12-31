@@ -83,8 +83,8 @@ public class ReviewRegressionTests
             .GetAsync("https://example.test/x")).Dispose();
 
         // The exact baseline is an implementation detail — the delegate runs while the pipeline
-        // is built and again while the replay mode is probed, and the factory may construct the
-        // chain more than once on first use. What matters is that it stops there.
+        // is built, and the factory may construct the chain more than once on first use. What
+        // matters is that it stops there.
         var afterFirst = Volatile.Read(ref configureCalls);
         Assert.True(afterFirst > 0, "configure should have run at least once");
 

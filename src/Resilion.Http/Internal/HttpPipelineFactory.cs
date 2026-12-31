@@ -51,14 +51,17 @@ internal static class HttpPipelineFactory
     {
         builder.TimeProvider = services.GetService<TimeProvider>() ?? TimeProvider.System;
 
-        if (configure is null)
+        // The handler needs RequestReplay, which only these options hold. Capture it from the very
+        // options this pipeline is built from and attach it to the pipeline, so the handler reads
+        // this pipeline's own mode — never a second evaluation of a configuration section that may
+        // have changed since, and a rebuilt pipeline carries its own snapshot.
+        var replay = HttpRequestReplay.ReuseRequest;
+        builder.AddStandardResilienceStrategies(options =>
         {
-            builder.AddStandardResilienceStrategies();
-        }
-        else
-        {
-            builder.AddStandardResilienceStrategies(options => configure(options, services));
-        }
+            configure?.Invoke(options, services);
+            replay = options.RequestReplay;
+        });
+        builder.ExtensionState = replay;
 
         // Do not touch builder.Name — the registry already set it to the pipeline key, which is
         // what makes the pipeline.name telemetry tag read "<client>/standard".
@@ -213,15 +216,14 @@ internal static class HttpPipelineFactory
 
     /// <summary>
     /// Why the standard hedging handler refuses a synchronous <c>HttpClient.Send</c> when its
-    /// pipeline may run attempts concurrently.
+    /// pipeline cannot run synchronously.
     /// </summary>
     /// <remarks>
     /// Synchronous hedging is sequential-only: the core strategy runs one attempt after another
     /// and refuses parallel and latency modes, and any <c>HedgingDelayGenerator</c>, with an
-    /// <see cref="InvalidOperationException"/>. Those are exactly the modes in which hedging
-    /// reports <see cref="Pipeline{TResult}.MayRunAttemptsConcurrently"/>, and no other strategy
-    /// in the standard hedging pipeline does, so the handler asks the pipeline it runs and refuses
-    /// first, with an HTTP-specific <see cref="NotSupportedException"/>, before the rate limiter
+    /// <see cref="InvalidOperationException"/> — even with a single attempt, where nothing would
+    /// overlap. The handler asks the built pipeline whether any of its strategies refuses its
+    /// synchronous path, rather than whether attempts may overlap, and refuses first, with an HTTP-specific <see cref="NotSupportedException"/>, before the rate limiter
     /// takes a permit or the body is buffered. Degrading to sequential instead was rejected: a
     /// hedge that waits for the first attempt to finish is not a hedge, and the caller would have
     /// no sign their latency protection had gone. Sequential mode itself is the same on both

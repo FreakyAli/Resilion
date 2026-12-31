@@ -92,22 +92,34 @@ internal sealed class TimeoutSlot : IDisposable
 
     internal void Arm(TimeSpan timeout)
     {
-        MarkArmed(timeout);
+        MarkArmed(timeout, callerCancelled: false);
         StartTimer();
     }
 
     /// <summary>
     /// Starts an execution without starting its timer, so the caller's cancellation can be
-    /// registered first: a caller token that is already cancelled then wins even against a
-    /// timeout short enough to fire before the registration would have run.
+    /// registered first.
     /// </summary>
-    internal void MarkArmed(TimeSpan timeout)
+    /// <param name="timeout">The timeout for this execution.</param>
+    /// <param name="callerCancelled">
+    /// Whether the caller's token is already cancelled. If so, the caller's cancellation is
+    /// recorded here, under <see cref="_gate"/>, so it wins even against a late timer callback
+    /// from a reused slot's earlier arming, which could otherwise claim the slot before the
+    /// caller's registration runs.
+    /// </param>
+    internal void MarkArmed(TimeSpan timeout, bool callerCancelled)
     {
         lock (_gate)
         {
             _timeout = timeout;
             _armedAt = _timeProvider.GetTimestamp();
-            Volatile.Write(ref _state, Armed);
+            Volatile.Write(ref _state, callerCancelled ? UserCancelled : Armed);
+        }
+
+        if (callerCancelled)
+        {
+            // Nothing has seen the token yet, so no callback of anyone else's can run here.
+            _cts.Cancel();
         }
     }
 
